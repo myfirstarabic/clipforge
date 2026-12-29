@@ -39,6 +39,10 @@ public:
     std::string text() const;
     // Serialises in a chosen format (SRT -> ASS uses a default style block).
     std::string textAs(Format f) const;
+    // Same, but every style is written with `fontFamily`. The exporter uses it so
+    // the burned-in subtitles do not depend on the device owning the font the
+    // project was authored with.
+    std::string textAsWithFont(Format f, const std::string& fontFamily) const;
 
     // --- mutations (each one is one undoable command) ---------------------
     bool shift(int64_t delta);

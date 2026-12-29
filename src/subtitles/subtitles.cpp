@@ -98,6 +98,18 @@ std::string SubtitleList::textAs(Format f) const {
     return base.serialise();
 }
 
+std::string SubtitleList::textAsWithFont(Format f, const std::string& fontFamily) const {
+    const std::string text = textAs(f);
+    if (fontFamily.empty() || f != Format::Ass) return text;
+    AssFile file;
+    if (!AssFile::parse(text, file, nullptr)) return text;
+    std::vector<std::string> names;
+    names.reserve(file.styles().size());
+    for (const auto& style : file.styles()) names.push_back(style.name);
+    for (const auto& name : names) file.setStyleField(name, "Fontname", fontFamily);
+    return file.serialise();
+}
+
 std::string SubtitleList::text() const { return textAs(format_); }
 
 bool SubtitleList::shift(int64_t delta) {

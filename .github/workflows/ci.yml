@@ -186,3 +186,80 @@ jobs:
           name: clipforge-apk
           path: build-android/**/*.apk
           if-no-files-found: error
+
+  # -------------------------------------------------------------------------
+  # 4. A real export, checked by something that is not our own code: ffmpeg
+  #    builds the input clip, the engine exports it with the subtitle burned in,
+  #    and tools/verify_export.py inspects the result with ffprobe and a pixel
+  #    measurement. A subtitle that is silently not burned in fails the job.
+  # -------------------------------------------------------------------------
+  media-export:
+    name: Linux - headless export (FFmpeg + libass)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install FFmpeg, libass and a font
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ffmpeg pkg-config libavformat-dev libavcodec-dev libavutil-dev \
+            libswscale-dev libswresample-dev libass-dev fonts-dejavu-core
+
+      - name: Which H.264 encoders this FFmpeg has
+        run: ffmpeg -hide_banner -encoders 2>/dev/null | grep -iE '264' || echo "no H.264 encoder listed"
+
+      - name: Configure
+        run: cmake -S . -B build-media -DCMAKE_BUILD_TYPE=Release -DCLIPFORGE_BUILD_APP=OFF
+
+      - name: Build
+        run: cmake --build build-media --parallel
+
+      - name: Build a test clip and its subtitles
+        run: |
+          mkdir -p work
+          ffmpeg -y -hide_banner -loglevel error \
+            -f lavfi -i "color=c=0x101010:size=640x360:rate=25:duration=4" \
+            -f lavfi -i "sine=frequency=440:duration=4" \
+            -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest work/source.mp4
+          printf '1\n00:00:01,000 --> 00:00:02,500\nClipForge export test\n\n' > work/subs.srt
+
+      - name: Probe the source through the engine
+        run: ./build-media/clipforge_export probe work/source.mp4
+
+      - name: Export 1.0s-3.0s with the subtitle burned in
+        run: |
+          ./build-media/clipforge_export export --input work/source.mp4 --in 1000 --out 3000 \
+            --output work/out.mp4 --srt work/subs.srt --fps 25 --size 640x360
+
+      - name: Verify the MP4 and the burned subtitle
+        run: |
+          python3 tools/verify_export.py --output work/out.mp4 --source work/source.mp4 \
+            --expect-duration 2.0 --width 640 --height 360 --sub-time 1.5 --in-ms 1000
+
+      - name: Cancelling stops the export and leaves no file
+        run: |
+          set +e
+          ./build-media/clipforge_export export --input work/source.mp4 --in 0 --out 4000 \
+            --output work/cancelled.mp4 --srt work/subs.srt --cancel-after-frames 10
+          code=$?
+          set -e
+          echo "exit code: $code"
+          if [ "$code" -ne 2 ]; then echo "::error::expected the cancellation exit code 2"; exit 1; fi
+          if [ -e work/cancelled.mp4 ]; then echo "::error::a cancelled export left a file behind"; exit 1; fi
+          echo "cancelled cleanly, no file left behind"
+
+      - name: Extract frames for a human to look at
+        run: |
+          ffmpeg -y -v error -ss 0.6 -i work/out.mp4 -frames:v 1 work/frame-with-subtitle.png
+          ffmpeg -y -v error -ss 0.6 -i work/out.mp4 -frames:v 1 \
+            -vf "crop=iw:ih*0.3:0:ih*0.7" work/subtitle-band.png
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clipforge-export
+          path: |
+            work/out.mp4
+            work/frame-with-subtitle.png
+            work/subtitle-band.png
+          if-no-files-found: error

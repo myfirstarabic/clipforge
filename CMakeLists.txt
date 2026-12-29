@@ -56,6 +56,43 @@ if(CLIPFORGE_BUILD_CLI AND NOT ANDROID)
 endif()
 
 # ---------------------------------------------------------------------------
+# Media and export layer (stage 2). FFmpeg and libass are found through
+# pkg-config; without them the engine, the tests and the CLI still build, and
+# only the export tool is skipped.
+#
+# FFmpeg must stay LGPL: the encoder is chosen at run time from the LGPL-safe
+# H.264 encoders the installed FFmpeg provides (libopenh264). libx264 is GPL and
+# is only reachable when CLIPFORGE_ALLOW_GPL_ENCODERS is switched on, which makes
+# the resulting binary GPL.
+# ---------------------------------------------------------------------------
+option(CLIPFORGE_WITH_MEDIA "Build the FFmpeg/libass media and export layer when available" ON)
+option(CLIPFORGE_ALLOW_GPL_ENCODERS "Allow GPL-only encoders such as libx264 (makes the binary GPL)" OFF)
+
+if(CLIPFORGE_WITH_MEDIA AND NOT ANDROID)
+  find_package(PkgConfig QUIET)
+  if(PkgConfig_FOUND)
+    pkg_check_modules(FFMPEG QUIET IMPORTED_TARGET
+      libavformat>=59 libavcodec>=59 libavutil>=57 libswscale>=6 libswresample>=4)
+    pkg_check_modules(ASS QUIET IMPORTED_TARGET libass>=0.17)
+  endif()
+  if(FFMPEG_FOUND AND ASS_FOUND)
+    add_library(clipforge_media STATIC
+      src/media/media.cpp
+      src/render/subtitle_renderer.cpp
+      src/render/export.cpp)
+    target_link_libraries(clipforge_media PUBLIC clipforge_engine PkgConfig::FFMPEG PkgConfig::ASS)
+    if(CLIPFORGE_ALLOW_GPL_ENCODERS)
+      target_compile_definitions(clipforge_media PRIVATE CLIPFORGE_ALLOW_GPL_ENCODERS=1)
+      message(WARNING "CLIPFORGE_ALLOW_GPL_ENCODERS=ON: libx264 makes this build GPL")
+    endif()
+    add_executable(clipforge_export tools/clipforge_export.cpp)
+    target_link_libraries(clipforge_export PRIVATE clipforge_media)
+  else()
+    message(STATUS "FFmpeg >= 5.1 or libass not found: the media and export layer is skipped")
+  endif()
+endif()
+
+# ---------------------------------------------------------------------------
 # Qt 6 shell (desktop and Android). Built only when a Qt 6.5+ kit is found.
 # No editing logic lives here: every call below goes into the engine.
 # ---------------------------------------------------------------------------
