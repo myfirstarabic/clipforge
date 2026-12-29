@@ -109,12 +109,12 @@ CROSS
 # openh264 is C++, so anything linking its static archive from C needs the C++
 # runtime named explicitly. FFmpeg's configure test does exactly that link.
 if [ -f "$PREFIX/lib/pkgconfig/openh264.pc" ]; then
-  sed -i 's|^Libs:\(.*\)$|Libs:\1 -static-libstdc++|' "$PREFIX/lib/pkgconfig/openh264.pc"
+  sed -i 's|^Libs:\(.*\)$|Libs:\1 -lc++_static -lc++abi|' "$PREFIX/lib/pkgconfig/openh264.pc"
 fi
 # FFmpeg finds the encoder through pkg-config; openh264's meson install does not
 # always ship one, so write it when it is missing.
 if [ ! -f "$PREFIX/lib/pkgconfig/openh264.pc" ]; then
-  printf 'prefix=%s\nexec_prefix=${prefix}\nlibdir=${prefix}/lib\nincludedir=${prefix}/include\n\nName: openh264\nDescription: OpenH264\nVersion: %s\nLibs: -L${libdir} -lopenh264 -static-libstdc++\nCflags: -I${includedir}\n' \
+  printf 'prefix=%s\nexec_prefix=${prefix}\nlibdir=${prefix}/lib\nincludedir=${prefix}/include\n\nName: openh264\nDescription: OpenH264\nVersion: %s\nLibs: -L${libdir} -lopenh264 -lc++_static -lc++abi\nCflags: -I${includedir}\n' \
     "$PREFIX" "$OPENH264" > "$PREFIX/lib/pkgconfig/openh264.pc"
 fi
 
@@ -141,7 +141,7 @@ fetch "https://ffmpeg.org/releases/ffmpeg-${FFMPEG}.tar.xz" "ffmpeg-${FFMPEG}"
     --enable-muxer=mp4,mov \
     --enable-encoder=libopenh264,aac \
     --enable-protocol=file \
-    --extra-libs="-static-libstdc++" \
+    --extra-libs="-lc++_static -lc++abi" \
     --enable-static --disable-shared --enable-pic \
     || { echo "--- ffmpeg configure failed, last 80 lines of ffbuild/config.log:"; \
          tail -80 ffbuild/config.log; exit 1; }
