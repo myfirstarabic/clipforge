@@ -9,14 +9,14 @@ Workflow: `.github/workflows/ci.yml`
 
 ## Current state
 
-Last recorded run: [run 52608082929](https://github.com/myfirstarabic/clipforge/actions/runs/52608082929)
-on commit `5522da7`, 2026-12-29. All four jobs pass.
+Last recorded run: [run 52613950222](https://github.com/myfirstarabic/clipforge/actions/runs/52613950222)
+on commit `2a151f9`, 2026-12-29. All four jobs pass.
 
 | Job | Result | What it proves |
 | --- | --- | --- |
 | `Linux - engine build and tests (no Qt)` | **pass** | g++ and CMake build the engine, all 812 checks pass in 5 executables, and a grep fails the job if an engine source includes a Qt or FFmpeg header |
-| `Linux - headless export (FFmpeg + libass)` | **pass** | An LGPL FFmpeg is built from source, a test clip is probed and exported with a burned subtitle, the MP4 is checked with ffprobe and against a reference burn, and a cancelled export exits 2 and leaves no file |
-| `Windows - Qt application (MSVC 2022)` | **pass** | Qt 6.8.3 through `aqtinstall`, MSVC builds the app, the engine tests pass on a second compiler, `clipforge_export.exe` exports and verifies a real MP4, and a staged folder runs that export with nothing but Windows on `PATH` |
+| `Linux - headless export (FFmpeg + libass)` | **pass** | An LGPL FFmpeg is built from source, a test clip is probed and exported with a burned subtitle, the MP4 is checked with ffprobe and against a reference burn, a three-clip project with two gaps is exported and every cut is checked one frame either side, and a cancelled export exits 2 and leaves no file |
+| `Windows - Qt application (MSVC 2022)` | **pass** | Qt 6.8.3 through `aqtinstall`, MSVC builds the app, the engine tests pass on a second compiler, `clipforge_export.exe` exports and verifies a real MP4, the same three-clip timeline test runs on MSVC, and a staged folder runs that export with nothing but Windows on `PATH` |
 | `Android - APK (arm64-v8a)` | **pass** | The media stack is cross-compiled for arm64, the APK is built, the media symbols and FFmpeg libraries are found inside it, its libavcodec is checked for the MediaCodec encoder, and the APK is signed, verified and published as a release asset |
 
 ### The proof lines
@@ -39,6 +39,31 @@ frames: 50, audio samples: 95979, audio encoder: aac
 subtitle band: source avg 30.0 max 30 -> export avg 30.7 max 239
 PASS: MP4 2.00s, h264 640x360, audio aac, subtitle burned in
 ```
+
+Both jobs, the timeline export (identical results on Linux and MSVC):
+
+```
+track: V1 (3 clips, 6400 ms)
+segment: work/timeline/red.mp4 at 0 ms for 2000 ms from 0 ms
+gap: 2000..2400 ms
+segment: work/timeline/green.mp4 at 2400 ms for 2000 ms from 400 ms
+gap: 4400..4900 ms
+segment: work/timeline/blue.mp4 at 4900 ms for 1500 ms from 0 ms
+ok:   duration is 6.40 s, expected 6.40 s
+ok:   packet count is 160, expected 160
+ok:   last frame is at 6.360 s, expected 6.360 s
+ok:   1.960 s (the frame before the cut at 2000 ms) is red: got rgb(252,0,0)
+ok:   2.020 s (the frame after the cut at 2000 ms) is gap: got rgb(0,0,0)
+ok:   2.360 s (the frame before the cut at 2400 ms) is gap: got rgb(0,0,0)
+ok:   2.420 s (the frame after the cut at 2400 ms) is green: got rgb(0,253,0)
+ok:   subtitle band at 1.80 s (before the first cut) peaks at 255
+ok:   subtitle band at 2.60 s (over the gap) peaks at 255
+```
+
+`tools/timeline_selftest.py` writes that project, runs the exporter and reads the
+file back. It checks the container, the duration, the packet count, the last
+frame time, the colour inside every clip and gap, the colour one frame either
+side of every cut, and the subtitle band on both sides of a cut.
 
 Windows job, the staged folder:
 
@@ -227,6 +252,26 @@ drop any other `av*`/`sw*` library, and let the staged export prove nothing it
 needed was dropped. It passed, so libass does not use FFmpeg. 1379 files, 286.7
 MiB.
 
+**The timeline test found two real bugs in the exporter on its first run.**
+The exporter emitted frames only for the segments it was handed, so the space
+between two clips produced no frames and no silence, and every later cut moved
+earlier. And openh264 numbers its packets with its own counter, so the timestamps
+the muxer saw were consecutive and the gaps disappeared from the file entirely.
+Both fixed in `f13ecb0`: the exporter walks the timeline with a cursor and fills
+each gap, and it writes every packet's timestamp itself from the frame index it
+sent.
+
+**The test itself was wrong twice, and both times it was caught by the numbers.**
+It sampled half a frame before a cut, but `ffmpeg -ss` returns the first frame at
+or after the timestamp, so three correct cuts were reported as failures (`a782f46`
+takes the sample a whole frame earlier). And its fixture clips were built with
+`-c:v libx264`, which the Windows job's LGPL FFmpeg does not have:
+```
+[vost#0:0 @ ...] Error selecting an encoder
+Error opening output files: Encoder not found
+```
+The fixture uses `mpeg4` now (`2a151f9`), which every build in this repository has.
+
 **The APK was not installable until `b7ea3d1`.** `androiddeployqt` emits
 `android-build-release-unsigned.apk`; the artifact uploaded before this commit
 could not be installed on any device. The job now zipaligns, signs with a
@@ -243,8 +288,11 @@ publishes it as a release asset.
 - **No UI test exists.** The QML is compiled, not exercised.
 - **No performance numbers.** NFR-3 (200 clips + 500 cues under 200 ms) is
   unmeasured, and no export speed figure exists on any platform.
-- **One clip per export.** The export takes a single clip's source range; a
-  multi-clip timeline export with gaps and audio mixing is not built.
+- **One video track per export.** The exporter takes the first visible video
+  track: several clips in order and the gaps between them are built and proven,
+  but compositing two tracks that are both visible is not.
+- **No audio mixing.** Each clip contributes its own audio stream; there is no
+  gain, no fades and no mixing of several clips at the same time.
 - **MediaCodec is wired, never executed.** The Android FFmpeg carries
   `h264_mediacodec`, the export asks for it first, and CI proves the encoder is
   inside the APK's libavcodec. No Android binary has run, so whether a device
