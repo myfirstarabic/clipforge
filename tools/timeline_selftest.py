@@ -71,14 +71,15 @@ def check(ok, message):
         failures.append(message)
 
 
-def make_clip(ffmpeg, path, colour, seconds, tone):
+def make_clip(ffmpeg, path, colour, seconds):
+    """A silent colour clip. The audio comes from the two tone files, so a tone
+    measured in the export can only have come from the clip that owns it."""
     rgb = "0x%02X%02X%02X" % colour
     run([ffmpeg, "-y", "-v", "error",
          "-f", "lavfi", "-i", "color=c=%s:size=%dx%d:rate=%d:duration=%s" % (rgb, WIDTH, HEIGHT, FPS, seconds),
-         "-f", "lavfi", "-i", "sine=frequency=%d:duration=%s" % (tone, seconds),
          # mpeg4, not libx264: the Windows job uses an LGPL FFmpeg that has no
          # libx264, and the fixture has to build on every platform this runs on.
-         "-c:v", "mpeg4", "-q:v", "3", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", path])
+         "-c:v", "mpeg4", "-q:v", "3", "-pix_fmt", "yuv420p", "-an", path])
 
 
 def make_tone(ffmpeg, path, hz, seconds):
@@ -245,9 +246,9 @@ def main():
 
     os.makedirs(args.workdir, exist_ok=True)
     clip_files = []
-    for clip, tone in zip(CLIPS, (440, 660, 880)):
+    for clip in CLIPS:
         path = os.path.join(args.workdir, "%s.mp4" % clip["name"])
-        make_clip(args.ffmpeg, path, clip["colour"], "3", tone)
+        make_clip(args.ffmpeg, path, clip["colour"], "3")
         # Absolute, because the project resolves a relative source against its own
         # folder and this test writes the project beside the clips, not around them.
         clip_files.append(os.path.abspath(path))
