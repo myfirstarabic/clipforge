@@ -37,8 +37,13 @@ def probe(path):
     return json.loads(out)
 
 
-def band_luma(path, seconds, width, height):
-    """Mean luma of the subtitle band at a given time, via signalstats."""
+def band_stats(path, seconds, width, height):
+    """(mean, max) luma of the subtitle band at a given time, via signalstats.
+
+    The maximum matters more than the mean: subtitle text covers a small share of
+    the band, so white glyphs move the average by a fraction of a unit but push
+    the maximum close to 235. A mean-only check would pass an unburned export.
+    """
     band_h = int(height * 0.28)
     band_y = int(height * 0.70)
     vf = "crop=%d:%d:0:%d,signalstats,metadata=mode=print:file=-" % (width, band_h, band_y)
@@ -46,13 +51,17 @@ def band_luma(path, seconds, width, height):
         "ffmpeg", "-v", "error", "-ss", "%.3f" % seconds, "-i", path, "-frames:v", "1",
         "-vf", vf, "-f", "null", "-",
     ])
+    stats = {}
     for line in (out + "\n" + err).splitlines():
-        if "signalstats.YAVG" in line and "=" in line:
+        if "signalstats." in line and "=" in line:
+            key, _, value = line.partition("=")
             try:
-                return float(line.split("=", 1)[1])
+                stats[key.rsplit(".", 1)[-1]] = float(value)
             except ValueError:
                 continue
-    fail("could not read the luma of %s at %.3fs (ffmpeg said: %s)" % (path, seconds, err.strip()))
+    if "YAVG" not in stats or "YMAX" not in stats:
+        fail("could not read the luma of %s at %.3fs (ffmpeg said: %s)" % (path, seconds, err.strip()))
+    return stats["YAVG"], stats["YMAX"]
 
 
 def main():
@@ -64,7 +73,10 @@ def main():
     ap.add_argument("--height", type=int, required=True)
     ap.add_argument("--sub-time", type=float, required=True, help="subtitle time in source seconds")
     ap.add_argument("--in-ms", type=int, required=True, help="export in point, milliseconds")
-    ap.add_argument("--min-luma-rise", type=float, default=12.0)
+    ap.add_argument("--reference", help="optional burn of the same ASS made by ffmpeg's own "
+                                        "subtitles filter, used to compare our compositing")
+    ap.add_argument("--min-max-rise", type=float, default=80.0)
+    ap.add_argument("--min-max-luma", type=float, default=150.0)
     args = ap.parse_args()
 
     info = probe(args.output)
@@ -90,12 +102,21 @@ def main():
         fail("no audio stream in the export")
 
     exported_time = args.sub_time - args.in_ms / 1000.0
-    source_luma = band_luma(args.source, args.sub_time, args.width, args.height)
-    export_luma = band_luma(args.output, exported_time, args.width, args.height)
-    print("subtitle band luma: source %.1f -> export %.1f" % (source_luma, export_luma))
-    if export_luma - source_luma < args.min_luma_rise:
-        fail("the subtitle band did not brighten (%.1f -> %.1f); the subtitle was probably not burned in"
-             % (source_luma, export_luma))
+    src_avg, src_max = band_stats(args.source, args.sub_time, args.width, args.height)
+    out_avg, out_max = band_stats(args.output, exported_time, args.width, args.height)
+    print("subtitle band: source avg %.1f max %.0f -> export avg %.1f max %.0f"
+          % (src_avg, src_max, out_avg, out_max))
+    if out_max < args.min_max_luma:
+        fail("the brightest pixel in the subtitle band is %.0f; nothing bright was drawn there" % out_max)
+    if out_max - src_max < args.min_max_rise:
+        fail("the subtitle band has no bright pixels (max %.0f -> %.0f): the subtitle was not burned in"
+             % (src_max, out_max))
+    if args.reference:
+        ref_avg, ref_max = band_stats(args.reference, args.sub_time, args.width, args.height)
+        print("reference burn (ffmpeg subtitles filter): avg %.1f max %.0f" % (ref_avg, ref_max))
+        if abs(ref_max - out_max) > 30 or abs(ref_avg - out_avg) > 6:
+            fail("our compositing differs from ffmpeg's own libass burn "
+                 "(avg %.1f/%.1f, max %.0f/%.0f)" % (out_avg, ref_avg, out_max, ref_max))
 
     print("PASS: MP4 %.2fs, %s %dx%d, audio %s, subtitle burned in" % (
         duration, video[0].get("codec_name"), args.width, args.height, audio[0].get("codec_name")))

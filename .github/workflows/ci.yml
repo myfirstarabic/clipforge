@@ -282,11 +282,18 @@ jobs:
         run: |
           export LD_LIBRARY_PATH="$FFMPEG_PREFIX/lib"
           ./build-media/clipforge_export export --input work/source.mp4 --in 1000 --out 3000 \
-            --output work/out.mp4 --srt work/subs.srt --fps 25 --size 640x360
+            --output work/out.mp4 --srt work/subs.srt --fps 25 --size 640x360 \
+            --write-ass work/burned.ass
+
+      - name: Burn the same ASS with ffmpeg's own libass, as a reference
+        run: |
+          ffmpeg -y -v error -i work/source.mp4 -vf "ass=work/burned.ass" \
+            -c:v libx264 -pix_fmt yuv420p work/reference.mp4
 
       - name: Verify the MP4 and the burned subtitle
         run: |
           python3 tools/verify_export.py --output work/out.mp4 --source work/source.mp4 \
+            --reference work/reference.mp4 \
             --expect-duration 2.0 --width 640 --height 360 --sub-time 1.5 --in-ms 1000
 
       - name: Cancelling stops the export and leaves no file

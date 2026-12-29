@@ -33,6 +33,7 @@ void usage() {
                  "  --font NAME         font family for burned subtitles (default DejaVu Sans)\n"
                  "  --font-file FILE    font file for libass (platforms without fontconfig)\n"
                  "  --no-subs           export without burning subtitles\n"
+                 "  --write-ass FILE    write the ASS document that gets burned (for inspection)\n"
                  "  --cancel-after-ms N cancel once N ms of wall time have passed (tests cancellation)\n"
                  "  --cancel-after-frames N cancel after N encoded frames (tests cancellation)\n");
 }
@@ -85,7 +86,7 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    std::string input, output, srt, font = "DejaVu Sans", fontFile, size;
+    std::string input, output, srt, font = "DejaVu Sans", fontFile, size, writeAss;
     long long inMs = 0, outMs = -1, cancelAfterMs = -1, cancelAfterFrames = -1;
     int fps = 0, bitrate = 4000;
     bool burn = true;
@@ -123,6 +124,8 @@ int main(int argc, char** argv) {
         } else if (a == "--cancel-after-frames") {
             if (!takeValue(argc, argv, i, "--cancel-after-frames", v)) return 1;
             cancelAfterFrames = std::atoll(v.c_str());
+        } else if (a == "--write-ass") {
+            if (!takeValue(argc, argv, i, "--write-ass", writeAss)) return 1;
         } else if (a == "--no-subs") {
             burn = false;
         } else {
@@ -191,6 +194,13 @@ int main(int argc, char** argv) {
         // Cues arrive in source time; the export starts at the clip's in point.
         project.subtitles.shift(-clip->in);
         assText = project.subtitles.textAsWithFont(cf::SubtitleList::Format::Ass, font);
+    }
+
+    if (!writeAss.empty() && !assText.empty()) {
+        if (!cf::writeFileAtomic(writeAss, assText, &error)) {
+            std::fprintf(stderr, "cannot write %s: %s\n", writeAss.c_str(), error.c_str());
+            return 1;
+        }
     }
 
     cf::ExportSettings settings;
