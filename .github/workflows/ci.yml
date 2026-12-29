@@ -376,14 +376,28 @@ jobs:
               'android.permission.FOREGROUND_SERVICE' \
               'android.permission.FOREGROUND_SERVICE_DATA_SYNC' \
               'android.permission.WAKE_LOCK' \
-              'android.permission.POST_NOTIFICATIONS' \
-              'dataSync' ; do
+              'android.permission.POST_NOTIFICATIONS' ; do
             if ! printf '%s' "$tree" | grep -q "$want"; then
               echo "::error::the packaged manifest does not declare $want: an export would die in the background"
               exit 1
             fi
             echo "declared: $want"
           done
+          # The service element and its attributes, exactly as they landed in the
+          # APK. The type is an enum, so it arrives as a number rather than the word
+          # dataSync: FOREGROUND_SERVICE_TYPE_DATA_SYNC is 0x1. Printed in full so
+          # the log carries the evidence and not just a verdict.
+          block=$(printf '%s\n' "$tree" | grep -A8 'E: service')
+          printf '%s\n' "$block"
+          if ! printf '%s' "$block" | grep -q 'com.clipforge.studio.ExportService'; then
+            echo "::error::no <service> element names ExportService"
+            exit 1
+          fi
+          if ! printf '%s' "$block" | grep -qE 'foregroundServiceType.*(0x0*1([^0-9a-fA-F]|$)|dataSync)'; then
+            echo "::error::the service has no foregroundServiceType=dataSync (0x1): Android 14 refuses to start it"
+            exit 1
+          fi
+          echo "service type: dataSync"
           # androiddeployqt fills these in. A leftover one means the manifest it
           # packaged is not the one it expects, and the app would not start.
           if printf '%s' "$tree" | grep -q '%%INSERT'; then
