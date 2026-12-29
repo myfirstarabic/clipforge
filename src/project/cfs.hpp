@@ -38,7 +38,7 @@ struct MissingMedia {
 
 class Project {
 public:
-    static const int kFormatVersion = 2;
+    static const int kFormatVersion = 3;
     static const char* kFormatName;
 
     Project();

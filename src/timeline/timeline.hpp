@@ -31,6 +31,9 @@ struct Track {
     bool locked = false;   // locked tracks are skipped by splitAt and by the UI
     bool muted = false;    // audio mute
     bool visible = true;   // hidden tracks are skipped by visibleAt()
+    // Linear gain applied to every clip on this track when the timeline is
+    // mixed for export. 1.0 is unchanged, 0.0 is silent.
+    double gain = 1.0;
 };
 
 struct Clip {
@@ -42,9 +45,21 @@ struct Clip {
     std::string source; // media path, relative to the project file or absolute
     std::string name;   // display label, may be empty
 
+    // Audio: linear gain (1.0 unchanged, 0.0 silent) and fades measured inwards
+    // from the clip's own edges. The exporter applies them; the model only holds
+    // the numbers and the rule.
+    double gain = 1.0;
+    int64_t fadeInMs = 0;
+    int64_t fadeOutMs = 0;
+
     int64_t end() const { return start + dur; }
     int64_t out() const { return in + dur; }
 };
+
+// The gain a clip contributes at timeline time tMs, fades included: 0 outside the
+// clip, the clip's own gain in the middle, and a linear ramp through each fade.
+// The mixer multiplies this by the track's gain; nothing else scales audio.
+double clipGainAt(const Clip& clip, int64_t tMs);
 
 struct SnapOptions {
     bool enabled = true;
@@ -115,6 +130,13 @@ public:
     // Re-point every clip that uses `from` at `to`, as one undoable edit.
     int relinkSource(const std::string& from, const std::string& to);
     bool setClipName(int clipId, const std::string& name);
+    // Gain is clamped to [0, 4]: four times the source is already +12 dB, and a
+    // negative gain is a phase flip, not a volume.
+    bool setClipGain(int clipId, double gain);
+    // Fades are clamped to the clip's length and to each other, so the two ramps
+    // can meet but never cross.
+    bool setClipFades(int clipId, int64_t fadeInMs, int64_t fadeOutMs);
+    bool setTrackGain(int trackId, double gain);
 
     // ---- playhead, marks, snapping ---------------------------------------
     bool setPlayhead(int64_t t);

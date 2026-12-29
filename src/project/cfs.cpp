@@ -11,6 +11,14 @@ const char* Project::kFormatName = "clipforge-project";
 
 namespace {
 
+// Gains are clamped on the way in as well as on the way out: a hand-edited file
+// must not be able to put the mixer outside the range the model allows.
+double clampGain(double gain) {
+    if (gain < 0.0) return 0.0;
+    if (gain > 4.0) return 4.0;
+    return gain;
+}
+
 std::string relativeTo(const std::string& file, const std::string& dir) {
     if (dir.empty() || !isAbsolutePath(file)) return file;
     std::string prefix = stripTrailingSlashes(dir);
@@ -207,6 +215,7 @@ json::Value Project::toJson(const std::string& baseDir) const {
         o.set("locked", json::Value(t.locked));
         o.set("muted", json::Value(t.muted));
         o.set("visible", json::Value(t.visible));
+        o.set("gain", json::Value(t.gain));
         tracks.push(std::move(o));
     }
     root.set("tracks", std::move(tracks));
@@ -221,6 +230,9 @@ json::Value Project::toJson(const std::string& baseDir) const {
         o.set("dur", json::Value(int64_t(c.dur)));
         o.set("source", json::Value(relativeTo(c.source, baseDir)));
         o.set("name", json::Value(c.name));
+        o.set("gain", json::Value(c.gain));
+        o.set("fadeIn", json::Value(int64_t(c.fadeInMs)));
+        o.set("fadeOut", json::Value(int64_t(c.fadeOutMs)));
         clips.push(std::move(o));
     }
     root.set("clips", std::move(clips));
@@ -294,6 +306,8 @@ bool Project::loadText(const std::string& data, const std::string& baseDir, std:
             t.locked = tv["locked"].asBool(false);
             t.muted = tv["muted"].asBool(false);
             t.visible = tv["visible"].asBool(true);
+            // Version 3 added audio gain; older files load at unity.
+            t.gain = clampGain(tv["gain"].asDouble(1.0));
             if (t.id <= 0) continue;
             if (t.name.empty()) t.name = kindToString(kind);
             state.tracks.push_back(t);
@@ -310,6 +324,16 @@ bool Project::loadText(const std::string& data, const std::string& baseDir, std:
         c.dur = cv["dur"].asInt(0);
         c.source = cv["source"].asString();
         c.name = cv["name"].asString();
+        c.gain = clampGain(cv["gain"].asDouble(1.0));
+        c.fadeInMs = cv["fadeIn"].asInt(0);
+        c.fadeOutMs = cv["fadeOut"].asInt(0);
+        if (c.fadeInMs < 0) c.fadeInMs = 0;
+        if (c.fadeOutMs < 0) c.fadeOutMs = 0;
+        if (c.dur > 0) {
+            if (c.fadeInMs > c.dur) c.fadeInMs = c.dur;
+            if (c.fadeOutMs > c.dur) c.fadeOutMs = c.dur;
+            if (c.fadeInMs + c.fadeOutMs > c.dur) c.fadeOutMs = c.dur - c.fadeInMs;
+        }
         if (c.id <= 0 || c.dur <= 0 || c.start < 0 || c.in < 0) continue;
         if (c.track <= 0) c.track = state.tracks.empty() ? 1 : state.tracks.front().id;
         state.clips.push_back(c);

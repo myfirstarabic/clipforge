@@ -1,6 +1,8 @@
 // Project file: save/load, relative media paths, missing media and relink,
 // autosave and recovery, and the version 1 upgrade path.
 #include <cstdio>
+#include <cstring>
+#include <utility>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -115,7 +117,7 @@ int main() {
         CHECK(text.find("\"media/clip.mp4\"") != std::string::npos);
         CHECK(text.find(kDir + "/media/clip.mp4") == std::string::npos);
         CHECK(text.find("\"format\": \"clipforge-project\"") != std::string::npos);
-        CHECK(text.find("\"version\": 2") != std::string::npos);
+        CHECK(text.find("\"version\": 3") != std::string::npos);
 
         cf::Project q;
         CHECK(q.loadText(text, kDir));
@@ -196,7 +198,7 @@ int main() {
         std::string err;
         CHECK(!p.loadText("{ not json", kDir, &err));
         CHECK(!err.empty());
-        CHECK(!p.loadText("{\"version\":3}", kDir, &err));
+        CHECK(!p.loadText("{\"version\":4}", kDir, &err));
         CHECK(err.find("newer") != std::string::npos);
         CHECK(!p.loadText("{\"clips\":[]}", kDir, &err));
         CHECK(!p.load(kDir + "/does-not-exist.cfs", &err));
@@ -303,6 +305,59 @@ int main() {
         const std::string text = w.serialise("C:\\work\\demo");
         CHECK(text.find("C:") == std::string::npos);
         CHECK(text.find("media") != std::string::npos);
+    }
+
+    // ---------------------------------------------------------------------
+    // audio settings: round trip, and a version 2 file loads at unity
+    // ---------------------------------------------------------------------
+    {
+        cf::Project p = sample();
+        const int clipId = p.timeline.clips().front().id;
+        CHECK(p.timeline.setClipGain(clipId, 0.75));
+        CHECK(p.timeline.setClipFades(clipId, 100, 250));
+        CHECK(p.timeline.setTrackGain(p.timeline.tracks().front().id, 0.5));
+
+        const std::string text = p.serialise(kDir);
+        cf::Project q;
+        std::string err;
+        CHECK_MSG(q.loadText(text, kDir, &err), err);
+        CHECK(q.timeline.clips().size() == p.timeline.clips().size());
+        CHECK(q.timeline.clips().front().gain == 0.75);
+        CHECK(q.timeline.clips().front().fadeInMs == 100);
+        CHECK(q.timeline.clips().front().fadeOutMs == 250);
+        CHECK(q.timeline.tracks().front().gain == 0.5);
+        CHECK(q.serialise(kDir) == text);  // byte identical after a round trip
+
+        // The same document with the audio keys renamed away and the version set
+        // back to 2: that is what an older ClipForge wrote, and it must load at
+        // unity rather than fail or invent a value. The keys are renamed rather
+        // than deleted so the JSON stays valid.
+        std::string v2 = text;
+        for (const std::pair<const char*, const char*> key : {std::make_pair("\"gain\"", "\"_gain\""),
+                                                             std::make_pair("\"fadeIn\"", "\"_fadeIn\""),
+                                                             std::make_pair("\"fadeOut\"", "\"_fadeOut\"")}) {
+            std::size_t at = v2.find(key.first);
+            while (at != std::string::npos) {
+                v2.replace(at, std::strlen(key.first), key.second);
+                at = v2.find(key.first, at + std::strlen(key.second));
+            }
+        }
+        {
+            const std::string v3 = "\"version\": 3";
+            const std::size_t at = v2.find(v3);
+            CHECK(at != std::string::npos);
+            if (at != std::string::npos) v2.replace(at, v3.size(), "\"version\": 2");
+        }
+        cf::Project old;
+        CHECK_MSG(old.loadText(v2, kDir, &err), err);
+        CHECK(!old.timeline.clips().empty());
+        if (!old.timeline.clips().empty()) {
+            CHECK(old.timeline.clips().front().gain == 1.0);
+            CHECK(old.timeline.clips().front().fadeInMs == 0);
+            CHECK(old.timeline.clips().front().fadeOutMs == 0);
+        }
+        CHECK(!old.timeline.tracks().empty());
+        if (!old.timeline.tracks().empty()) CHECK(old.timeline.tracks().front().gain == 1.0);
     }
 
     return tst::summary("project");

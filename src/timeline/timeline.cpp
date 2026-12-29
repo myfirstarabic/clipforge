@@ -364,6 +364,63 @@ int Timeline::relinkSource(const std::string& from, const std::string& to) {
     return changed;
 }
 
+bool Timeline::setClipGain(int clipId, double gain) {
+    return apply("set clip gain", [&]() {
+        for (auto& c : clips_) {
+            if (c.id != clipId) continue;
+            const double wanted = gain < 0.0 ? 0.0 : (gain > 4.0 ? 4.0 : gain);
+            if (c.gain == wanted) return false;
+            c.gain = wanted;
+            return true;
+        }
+        return false;
+    });
+}
+
+bool Timeline::setClipFades(int clipId, int64_t fadeInMs, int64_t fadeOutMs) {
+    return apply("set clip fades", [&]() {
+        for (auto& c : clips_) {
+            if (c.id != clipId) continue;
+            int64_t in = fadeInMs < 0 ? 0 : fadeInMs;
+            int64_t out = fadeOutMs < 0 ? 0 : fadeOutMs;
+            if (in > c.dur) in = c.dur;
+            if (out > c.dur) out = c.dur;
+            // The two ramps may meet but never overlap: the later one gives way.
+            if (in + out > c.dur) out = c.dur - in;
+            if (c.fadeInMs == in && c.fadeOutMs == out) return false;
+            c.fadeInMs = in;
+            c.fadeOutMs = out;
+            return true;
+        }
+        return false;
+    });
+}
+
+bool Timeline::setTrackGain(int trackId, double gain) {
+    return apply("set track gain", [&]() {
+        for (auto& t : tracks_) {
+            if (t.id != trackId) continue;
+            const double wanted = gain < 0.0 ? 0.0 : (gain > 4.0 ? 4.0 : gain);
+            if (t.gain == wanted) return false;
+            t.gain = wanted;
+            return true;
+        }
+        return false;
+    });
+}
+
+double clipGainAt(const Clip& clip, int64_t tMs) {
+    if (tMs < clip.start || tMs >= clip.end()) return 0.0;
+    double gain = clip.gain;
+    const int64_t into = tMs - clip.start;
+    const int64_t left = clip.end() - tMs;
+    if (clip.fadeInMs > 0 && into < clip.fadeInMs)
+        gain *= double(into) / double(clip.fadeInMs);
+    if (clip.fadeOutMs > 0 && left < clip.fadeOutMs)
+        gain *= double(left) / double(clip.fadeOutMs);
+    return gain;
+}
+
 bool Timeline::setClipName(int clipId, const std::string& name) {
     return apply("rename clip", [&]() {
         for (auto& c : clips_) {

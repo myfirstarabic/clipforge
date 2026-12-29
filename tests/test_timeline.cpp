@@ -21,6 +21,7 @@ bool sameState(const cf::Timeline::State& a, const cf::Timeline::State& b) {
         if (a.tracks[i].name != b.tracks[i].name) return false;
         if (a.tracks[i].locked != b.tracks[i].locked) return false;
         if (a.tracks[i].visible != b.tracks[i].visible) return false;
+        if (a.tracks[i].gain != b.tracks[i].gain) return false;
     }
     if (a.clips.size() != b.clips.size()) return false;
     for (std::size_t i = 0; i < a.clips.size(); ++i) {
@@ -28,6 +29,8 @@ bool sameState(const cf::Timeline::State& a, const cf::Timeline::State& b) {
         const cf::Clip& y = b.clips[i];
         if (x.id != y.id || x.track != y.track || x.start != y.start || x.in != y.in ||
             x.dur != y.dur || x.source != y.source || x.name != y.name)
+            return false;
+        if (x.gain != y.gain || x.fadeInMs != y.fadeInMs || x.fadeOutMs != y.fadeOutMs)
             return false;
     }
     return true;
@@ -368,6 +371,61 @@ int main() {
         for (int i = 0; i < 10; ++i) b.addClip(v, "x", int64_t(i) * 1000, 0, 500);
         CHECK(b.history().undoDepth() == 3);
         CHECK(b.history().undoLabel() == "add clip");
+    }
+
+
+    // ---- audio: gain, fades and the envelope the mixer reads -----------------
+    {
+        cf::Timeline t;
+        const int v = t.tracks()[0].id;
+        const int clipId = t.addClip(v, "a.wav", 1000, 0, 2000);
+        CHECK(clipId != 0);
+        const cf::Clip* c = byId(t, clipId);
+        CHECK(c && c->gain == 1.0);
+        CHECK(c && c->fadeInMs == 0 && c->fadeOutMs == 0);
+
+        // Unity, outside the clip and at the edges.
+        CHECK(cf::clipGainAt(*c, 999) == 0.0);
+        CHECK(cf::clipGainAt(*c, 1000) == 1.0);
+        CHECK(cf::clipGainAt(*c, 2000) == 1.0);
+        CHECK(cf::clipGainAt(*c, 2999) == 1.0);
+        CHECK(cf::clipGainAt(*c, 3000) == 0.0);  // end is exclusive
+
+        // Gain is clamped to [0, 4] and undo puts the old value back.
+        CHECK(t.setClipGain(clipId, 0.5));
+        CHECK(byId(t, clipId)->gain == 0.5);
+        CHECK(!t.setClipGain(clipId, 0.5));  // nothing changed, nothing recorded
+        CHECK(t.setClipGain(clipId, -2.0));
+        CHECK(byId(t, clipId)->gain == 0.0);
+        CHECK(t.setClipGain(clipId, 10.0));
+        CHECK(byId(t, clipId)->gain == 4.0);
+        CHECK(t.history().undo());
+        CHECK(byId(t, clipId)->gain == 0.0);
+        t.setClipGain(clipId, 1.0);
+
+        // Fades ramp linearly and are clamped so the two never cross.
+        CHECK(t.setClipFades(clipId, 500, 1000));
+        c = byId(t, clipId);
+        CHECK(c->fadeInMs == 500 && c->fadeOutMs == 1000);
+        CHECK(cf::clipGainAt(*c, 1000) == 0.0);            // start of the fade in
+        CHECK(cf::clipGainAt(*c, 1250) == 0.5);            // half way in
+        CHECK(cf::clipGainAt(*c, 1500) == 1.0);            // past the fade in
+        CHECK(cf::clipGainAt(*c, 2500) == 0.5);            // half way out
+        CHECK(cf::clipGainAt(*c, 2999) > 0.0);
+        CHECK(t.setClipFades(clipId, 1500, 1500));         // 3000 ms of fades in 2000
+        c = byId(t, clipId);
+        CHECK(c->fadeInMs + c->fadeOutMs == c->dur);
+        CHECK(t.setClipFades(clipId, -5, -5));
+        CHECK(byId(t, clipId)->fadeInMs == 0 && byId(t, clipId)->fadeOutMs == 0);
+
+        // Track gain is a second multiplier, clamped the same way.
+        CHECK(t.setTrackGain(v, 0.25));
+        CHECK(t.tracks()[0].gain == 0.25);
+        CHECK(t.setTrackGain(v, -1.0));
+        CHECK(t.tracks()[0].gain == 0.0);
+        CHECK(t.history().undo());
+        CHECK(t.tracks()[0].gain == 0.25);
+        CHECK(!t.setTrackGain(999, 1.0));
     }
 
     return tst::summary("timeline");

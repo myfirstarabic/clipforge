@@ -1,17 +1,18 @@
-# ClipForge project file (.cfs) — schema version 2
+# ClipForge project file (.cfs) — schema version 3
 
 A `.cfs` file is UTF-8 JSON, written with two-space indentation and a trailing
 newline. It is produced by `cf::Project::serialise()` and read by
-`cf::Project::loadText()`. Version 1 files (ClipForge Studio 0.1) are still read
-and upgraded in memory; a file with a higher version than the build knows is
-refused with an error instead of being guessed at.
+`cf::Project::loadText()`. Version 1 (ClipForge Studio 0.1) and version 2 files
+are still read; the version 3 keys are absent there and load at their defaults.
+A file with a higher version than the build knows is refused with an error
+instead of being guessed at.
 
 ## Top level
 
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `format` | string | Always `"clipforge-project"`. |
-| `version` | integer | `2`. |
+| `version` | integer | `3`. |
 | `app` | string | `"ClipForge Studio"`. |
 | `appVersion` | string | Build that wrote the file, e.g. `"0.2.0"`. |
 | `name` | string | Project name shown in the UI. |
@@ -32,6 +33,7 @@ refused with an error instead of being guessed at.
 | `locked` | bool | Locked tracks are skipped by "split at playhead". |
 | `muted` | bool | Audio mute flag. |
 | `visible` | bool | Hidden tracks are skipped by `visibleAt()`. |
+| `gain` | number | Version 3. Linear gain applied to every clip on the track when the timeline is mixed, `1.0` unchanged, clamped to `[0, 4]`. Absent in versions 1 and 2, which load at `1.0`. |
 
 ### Clip
 
@@ -44,6 +46,9 @@ refused with an error instead of being guessed at.
 | `dur` | integer > 0 | Duration, ms. The source range played is `[in, in+dur)`. |
 | `source` | string | Media path, relative to the project file or absolute. |
 | `name` | string | Optional display label. |
+| `gain` | number | Version 3. Linear clip gain, `1.0` unchanged, clamped to `[0, 4]`. |
+| `fadeIn` | integer ≥ 0 | Version 3. Fade in, in milliseconds, measured inwards from the clip's start. |
+| `fadeOut` | integer ≥ 0 | Version 3. Fade out, in milliseconds, measured inwards from the clip's end. The two fades are clamped so they may meet but never cross. |
 
 A clip occupies `[start, start+dur)` on its track. Within one track the writer
 never produces overlapping clips; the reader accepts them (a hand-edited file
