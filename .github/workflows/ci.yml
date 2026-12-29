@@ -218,6 +218,11 @@ jobs:
             fi
             echo "referenced: $sym"
           done
+          tool=$(find build-android -name clipforge_export -type f | head -1)
+          if [ -z "$tool" ]; then echo "::error::the arm64 export tool was not built"; exit 1; fi
+          file "$tool"
+          file "$tool" | grep -q aarch64 || { echo "::error::clipforge_export is not an arm64 binary"; exit 1; }
+          echo "arm64 export tool: $tool"
           for lib in libavcodec.so libavformat.so libavutil.so libswscale.so libswresample.so; do
             if ! unzip -l "$apk" | grep -q "lib/arm64-v8a/$lib"; then
               echo "::error::$lib is not inside the APK"
