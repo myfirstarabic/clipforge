@@ -83,6 +83,7 @@ public:
     // One history shared by the timeline and the subtitles, so a single Undo
     // walks back through both in the order the edits happened.
     CommandStack& history() { return *hist_; }
+    const CommandStack& history() const { return *hist_; }
     void clearHistory();
     void setHistory(CommandStack* stack);
     bool undo();

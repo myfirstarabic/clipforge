@@ -8,7 +8,7 @@
 
 | الطبقة | الحالة |
 | --- | --- |
-| المحرّك (C++17 بدون Qt) | **مبني ومُختبر**: 5 برامج اختبار، 806 فحص، كلها ناجحة على Linux |
+| المحرّك (C++17 بدون Qt) | **مبني ومُختبر**: 5 برامج اختبار، 812 فحص، كلها ناجحة على Linux |
 | طبقة Qt/QML | **بتُبنى على Windows في CI**، ما اشتغلتش على جهاز حقيقي لحد الآن |
 | تطبيق Android (APK) | **بيتبني في CI**، ما اتصبّش على موبايل لحد الآن |
 | الميديا، التصدير، الصوت، المؤثرات | **مصمّمة بالكامل، بدون كود** (شوف `docs/architecture.md`) |
@@ -30,7 +30,7 @@ src/effects/       (مصمّمة) المؤثرات والانتقالات
 src/render/        (مصمّمة) خطة التصدير ومحرّك الترميز
 src/platform/windows/   (مصمّمة) تغليف Windows
 src/platform/android/   (مصمّمة) content:// والتخزين والتصدير الطويل
-tests/             5 برامج اختبار (806 فحص) بدون أي مكتبة اختبار
+tests/             5 برامج اختبار (812 فحص) بدون أي مكتبة اختبار
 tools/             clipforge_cli — المحرّك من سطر الأوامر
 docs/              SRS + Architecture + مخطط ملف المشروع
 assets/            (فاضي) الأيقونة وخط عربي
@@ -52,7 +52,7 @@ ctest --test-dir build --output-on-failure
 1/5 Test #1: core ........... Passed      (26 فحص)
 2/5 Test #2: timeline ....... Passed      (214 فحص)
 3/5 Test #3: subtitles ...... Passed      (199 فحص)
-4/5 Test #4: project ........ Passed      (84 فحص)
+4/5 Test #4: project ........ Passed      (90 فحص)
 5/5 Test #5: undo ........... Passed      (283 فحص)
 
 100% tests passed, 0 tests failed out of 5
@@ -89,7 +89,7 @@ cmake --build build-android
 
 | الوظيفة | بتعمل إيه |
 | --- | --- |
-| `Linux - engine build and tests` | بتبني المحرّك وتشغّل 806 فحص بدون Qt، وبتفشل لو أي ملف في المحرّك ضمّ هيدر Qt أو FFmpeg |
+| `Linux - engine build and tests` | بتبني المحرّك وتشغّل 812 فحص بدون Qt، وبتفشل لو أي ملف في المحرّك ضمّ هيدر Qt أو FFmpeg |
 | `Windows - Qt application (MSVC 2022)` | بتثبّت Qt 6.8.3 بـ aqtinstall، وتبني التطبيق بـ MSVC، وتشغّل اختبارات المحرّك على مُصرِّف تاني |
 | `Android - APK (arm64-v8a)` | بتثبّت Qt for Android والـ NDK، وتبني APK |
 

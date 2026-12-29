@@ -226,7 +226,7 @@ either proven by a CI run or reported as failing with its real error:
 
 1. The engine builds and its tests pass on a plain Linux runner with no Qt.
    Proof: the `Linux - engine build and tests (no Qt)` job, 5 test executables,
-   806 checks.
+   812 checks.
 2. The Qt application compiles on Windows against a real Qt 6 installation.
    Proof: the `Windows - Qt application (MSVC 2022)` job producing `ClipForge.exe`.
 3. An APK is produced for Android arm64-v8a.

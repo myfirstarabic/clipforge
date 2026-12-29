@@ -1,8 +1,8 @@
 // Project file: save/load, relative media paths, missing media and relink,
 // autosave and recovery, and the version 1 upgrade path.
 #include <cstdio>
+#include <filesystem>
 #include <string>
-#include <sys/stat.h>
 #include <vector>
 
 #include "harness.hpp"
@@ -10,18 +10,25 @@
 
 namespace {
 
-const std::string kDir = "/tmp/cf-project-test";
+// The test works in the system temporary directory and normalises the
+// separator to '/', the form the engine documents for stored paths.
+std::string makeTempDir() {
+    std::string dir = std::filesystem::temp_directory_path().string();
+    for (char& c : dir)
+        if (c == '\\') c = '/';
+    return dir + "/cf-project-test";
+}
+
+const std::string kDir = makeTempDir();
 const std::string kArabic = "\xD9\x85\xD8\xB1\xD8\xAD\xD8\xA8\xD8\xA7";
 
 void resetDir() {
-    ::mkdir(kDir.c_str(), 0777);
+    std::filesystem::create_directories(kDir + "/media/other");
     const std::string files[] = {"/a.cfs",     "/a.cfs.bak", "/a.cfs.autosave",
                                  "/ass.cfs",   "/ass.cfs.bak", "/subs.ass",
                                  "/v1.cfs",    "/bad.cfs",   "/media/clip.mp4",
                                  "/media/other/clip.mp4", "/media/other/dup.mp4"};
     for (const auto& f : files) std::remove((kDir + f).c_str());
-    ::mkdir((kDir + "/media").c_str(), 0777);
-    ::mkdir((kDir + "/media/other").c_str(), 0777);
 }
 
 cf::Project sample() {
@@ -280,6 +287,22 @@ int main() {
         CHECK_MSG(r.load(kDir + "/ass.cfs", &err), err);
         CHECK(r.subtitles.size() == 1);
         CHECK(r.subtitles.format() == cf::SubtitleList::Format::Ass);
+    }
+
+    // Windows-style paths: '\\' is a separator for the path helpers too, and a
+    // source under the project folder is still stored relative to it.
+    {
+        CHECK(cf::baseName("C:\\videos\\clip.mp4") == "clip.mp4");
+        CHECK(cf::dirName("C:\\videos\\clip.mp4") == "C:\\videos");
+        CHECK(cf::isAbsolutePath("C:\\videos\\clip.mp4"));
+        CHECK(cf::joinPath("C:\\projects", "media/clip.mp4") == "C:\\projects/media/clip.mp4");
+
+        cf::Project w;
+        const int v = w.timeline.tracks()[0].id;
+        w.timeline.addClip(v, "C:\\work\\demo\\media\\clip.mp4", 0, 0, 1000);
+        const std::string text = w.serialise("C:\\work\\demo");
+        CHECK(text.find("C:") == std::string::npos);
+        CHECK(text.find("media") != std::string::npos);
     }
 
     return tst::summary("project");

@@ -42,7 +42,7 @@ public:
         root_ = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
         QDir().mkpath(root_);
         QDir().mkpath(root_ + "/media");
-        project_.path = root_ + "/project.cfs";
+        project_.path = (root_ + "/project.cfs").toStdString();
         loadOrRecover();
     }
 

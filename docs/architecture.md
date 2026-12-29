@@ -62,7 +62,7 @@ FFmpeg header.
 | `src/core` | `CommandStack`: the bounded undo/redo history | Built, 283 checks |
 | `src/timeline` | `Timeline`, `Track`, `Clip`, `SnapOptions`, overlap rules | Built, 214 checks |
 | `src/subtitles` | `Cue`, `SubtitleList`, SRT and ASS readers/writers | Built, 199 checks |
-| `src/project` | `Project`, `.cfs` serialisation, atomic save, recovery, relink, JSON | Built, 84 checks |
+| `src/project` | `Project`, `.cfs` serialisation, atomic save, recovery, relink, JSON | Built, 90 checks |
 | `src/ui` | Qt entry point, `Controller`, `Main.qml` | Compiled in CI |
 | `src/media` | Demux, decode, probe, caches | Designed |
 | `src/audio` | Gain, fades, mixing | Designed |
@@ -70,7 +70,7 @@ FFmpeg header.
 | `src/render` | Render graph, export plan, encoder driver | Designed |
 | `src/platform/windows` | Windows-only packaging and integration | Designed |
 | `src/platform/android` | `content://`, storage, foreground export | Designed |
-| `tests` | 5 executables, 806 checks, no framework | Built |
+| `tests` | 5 executables, 812 checks, no framework | Built |
 | `tools` | `clipforge_cli`, the engine from a terminal | Built |
 | `assets` | Icon, Arabic font, images | Empty |
 | `docs` | This document, the SRS, the project schema | Written |
@@ -257,8 +257,9 @@ the model.
 
 - **Toolchain.** MSVC 2022, `/utf-8` so Arabic string literals in the shell
   survive the compiler's default code page.
-- **Paths.** The engine treats paths as UTF-8 `std::string` with `/`
-  separators. `std::ifstream` on MSVC accepts a narrow path only in the active
+- **Paths.** The engine treats paths as UTF-8 `std::string` and its path
+  helpers accept both `/` and `\` as separators, so a project written on
+  Windows opens on Android and the other way round. `std::ifstream` on MSVC accepts a narrow path only in the active
   code page, which is a real limitation for Arabic file names; the fix, when it
   matters, is a wide-character path overload in the Windows platform layer, not
   a change in the engine.
@@ -274,7 +275,7 @@ Three CI jobs, all in `.github/workflows/ci.yml`:
 
 | Job | Runner | What it proves | Qt source |
 | --- | --- | --- | --- |
-| Linux - engine build and tests | `ubuntu-latest` | The engine builds and all 806 checks pass with only g++ and CMake. A grep fails the job if engine sources include a Qt or FFmpeg header. | none |
+| Linux - engine build and tests | `ubuntu-latest` | The engine builds and all 812 checks pass with only g++ and CMake. A grep fails the job if engine sources include a Qt or FFmpeg header. | none |
 | Windows - Qt application | `windows-latest` | The Qt application compiles with MSVC 2022 against a real Qt 6.8.3, and the engine tests pass on a second compiler. | `aqtinstall` |
 | Android - APK | `ubuntu-latest` | An arm64-v8a APK is produced with Qt for Android, the NDK and JDK 17. | `aqtinstall` |
 
@@ -299,10 +300,10 @@ dependency.
 | `test_core` | 26 | Cue model, time parsing and formatting, RTL detection |
 | `test_timeline` | 214 | Tracks, clips, overlap refusal, trim, split, ripple, snapping, `visibleAt` |
 | `test_subtitles` | 199 | SRT and ASS round trip, BOM/CRLF/decimal variants, split/merge/clamp, ASS field order |
-| `test_project` | 84 | `.cfs` round trip, v1 upgrade, atomic save, `.bak`, autosave, recovery order, relink |
+| `test_project` | 90 | `.cfs` round trip, v1 upgrade, atomic save, `.bak`, autosave, recovery order, relink |
 | `test_undo` | 283 | Undo/redo correctness across timeline and subtitles, failed edits leaving no trace, depth limit |
 
-806 checks, all passing on g++ 11.4 (Linux CI) and on MSVC (Windows CI).
+812 checks, all passing on g++ 11.4 (Linux CI) and on MSVC (Windows CI).
 
 What the tests do **not** cover, and nothing else does yet:
 

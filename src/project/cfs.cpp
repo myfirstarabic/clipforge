@@ -16,7 +16,7 @@ std::string relativeTo(const std::string& file, const std::string& dir) {
     std::string prefix = stripTrailingSlashes(dir);
     if (prefix.empty()) return file;
     if (file.size() > prefix.size() + 1 && file.compare(0, prefix.size(), prefix) == 0 &&
-        file[prefix.size()] == '/')
+        (file[prefix.size()] == '/' || file[prefix.size()] == '\\'))
         return file.substr(prefix.size() + 1);
     return file;
 }
@@ -73,21 +73,35 @@ bool copyFile(const std::string& from, const std::string& to) {
     return writeFileAtomic(to, data, nullptr);
 }
 
+namespace {
+
+// Both separators count: paths are stored as UTF-8 text, so a project written
+// on Windows carries '\\' while one written on Android carries '/'.
+std::size_t lastSeparator(const std::string& path) {
+    const std::size_t fwd = path.find_last_of('/');
+    const std::size_t bwd = path.find_last_of('\\');
+    if (fwd == std::string::npos) return bwd;
+    if (bwd == std::string::npos) return fwd;
+    return fwd > bwd ? fwd : bwd;
+}
+
+} // namespace
+
 std::string stripTrailingSlashes(const std::string& path) {
     std::string s = path;
-    while (s.size() > 1 && s.back() == '/') s.pop_back();
+    while (s.size() > 1 && (s.back() == '/' || s.back() == '\\')) s.pop_back();
     return s;
 }
 
 std::string baseName(const std::string& path) {
-    const std::size_t slash = path.find_last_of('/');
+    const std::size_t slash = lastSeparator(path);
     if (slash == std::string::npos) return path;
     return path.substr(slash + 1);
 }
 
 std::string dirName(const std::string& path) {
     const std::string s = stripTrailingSlashes(path);
-    const std::size_t slash = s.find_last_of('/');
+    const std::size_t slash = lastSeparator(s);
     if (slash == std::string::npos) return std::string();
     if (slash == 0) return "/";
     return s.substr(0, slash);
