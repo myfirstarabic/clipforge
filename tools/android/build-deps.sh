@@ -58,10 +58,33 @@ fetch "https://github.com/fribidi/fribidi/releases/download/v${FRIBIDI}/fribidi-
     CFLAGS="-fPIC -O2" && make -j"$(nproc)" && make install )
 
 echo "== openh264 $OPENH264"
+# openh264's own android makefile only understands the old NDK layout, so the
+# meson build is used with an explicit cross file.
 fetch "https://github.com/cisco/openh264/archive/refs/tags/v${OPENH264}.tar.gz" "openh264-${OPENH264}"
-( cd "openh264-${OPENH264}" && make -j"$(nproc)" OS=android NDKROOT="$NDK" \
-    TARGET=arm64-v8a PREFIX="$PREFIX" BUILDTYPE=Release ENABLEPIC=Yes \
-    && make install OS=android NDKROOT="$NDK" TARGET=arm64-v8a PREFIX="$PREFIX" )
+python3 -m pip install --quiet --user meson
+export PATH="$HOME/.local/bin:$PATH"
+cat > android.cross <<CROSS
+[binaries]
+c = '$CC'
+cpp = '$CXX'
+ar = '$AR'
+strip = '$TOOLCHAIN/bin/llvm-strip'
+
+[host_machine]
+system = 'android'
+cpu_family = 'aarch64'
+cpu = 'aarch64'
+endian = 'little'
+CROSS
+( cd "openh264-${OPENH264}" && meson setup build-android --cross-file ../android.cross \
+    --prefix="$PREFIX" --default-library=static --buildtype=release \
+  && ninja -C build-android && ninja -C build-android install )
+# FFmpeg finds the encoder through pkg-config; openh264's meson install does not
+# always ship one, so write it when it is missing.
+if [ ! -f "$PREFIX/lib/pkgconfig/openh264.pc" ]; then
+  printf 'prefix=%s\nexec_prefix=${prefix}\nlibdir=${prefix}/lib\nincludedir=${prefix}/include\n\nName: openh264\nDescription: OpenH264\nVersion: %s\nLibs: -L${libdir} -lopenh264\nCflags: -I${includedir}\n' \
+    "$PREFIX" "$OPENH264" > "$PREFIX/lib/pkgconfig/openh264.pc"
+fi
 
 echo "== libass $LIBASS"
 fetch "https://github.com/libass/libass/releases/download/${LIBASS}/libass-${LIBASS}.tar.xz" "libass-${LIBASS}"

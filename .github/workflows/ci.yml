@@ -175,10 +175,13 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/android-deps
-          key: android-deps-arm64-api26-v1-${{ runner.os }}
+          key: android-deps-arm64-api26-v2-${{ runner.os }}
 
       - name: Cross-compile FFmpeg, libass, freetype, fribidi and openh264 for arm64
         if: steps.android-deps-cache.outputs.cache-hit != 'true'
+        env:
+          # Same NDK Qt is built against, so the APK links one toolchain.
+          ANDROID_NDK_ROOT: ${{ env.ANDROID_SDK_ROOT }}/ndk/${{ env.ANDROID_NDK_VERSION }}
         run: |
           bash tools/android/build-deps.sh "$GITHUB_WORKSPACE/android-deps" 26
 
