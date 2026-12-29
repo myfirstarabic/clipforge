@@ -160,7 +160,7 @@ export layer is proven by CI on Linux and Windows and only compiled on Android.
 | FR-E2 | Burn the subtitle document into the exported video. | Built and run in CI on Linux and Windows: libass draws the cues into every frame before encoding, and CI extracts a frame at subtitle time and fails if the pixels did not change. |
 | FR-E3 | Export subtitles as a sidecar SRT or ASS file. | Built |
 | FR-E4 | Choose resolution, bitrate, frame rate and codec at export. | Built for resolution, frame rate, video bitrate and audio bitrate (CLI flags and `ExportSettings`). The codec is fixed to H.264 in MP4, and the interface exposes none of these settings yet. |
-| FR-E5 | Hardware-accelerated encode on Android (MediaCodec). | Designed. Every build encodes H.264 with openh264 on the CPU. |
+| FR-E5 | Hardware-accelerated encode on Android (MediaCodec). | Wired, not proven: the Android FFmpeg is built with `--enable-mediacodec`, the export asks for `h264_mediacodec` before openh264, and CI checks that the encoder is inside the APK's libavcodec. No Android binary has been executed, so how fast it is on a phone is unmeasured. |
 | FR-E6 | The engine supplies the export decisions (which source range is needed at which output time, the subtitle text at each time) without doing any encoding itself. | Built |
 | FR-E7 | Cancelling an export stops it and leaves no output file. | Built and run in CI: the process exits with code 2 and CI asserts the file is absent. |
 | FR-E8 | Export progress that reflects real frames written. | Built: the callback reports encoded frames over the expected count, and the Qt shell shows it while the export runs on its own thread. |
@@ -194,7 +194,8 @@ export layer is proven by CI on Linux and Windows and only compiled on Android.
 | FR-PL5 | The application runs on Windows. | Not verified. |
 | FR-PL6 | A function that cannot work on a platform is documented with the reason and an alternative. | Required of every change; the platform READMEs record the current ones |
 | FR-PL7 | The export produces a valid MP4 with a burned subtitle, proven without a person watching. | Built and run in CI on Linux and Windows: ffprobe checks the container, duration, H.264 and AAC, and a pixel check proves the subtitle is on the frame. |
-| FR-PL8 | The same export works on Android. | Compiled only: the arm64 export tool and the media libraries are built and linked into the APK, but no Android binary has ever been executed. |
+| FR-PL8 | The same export works on Android. | Compiled only: the arm64 export tool, the media libraries and FFmpeg's MediaCodec wrapper are built and linked into the APK, but no Android binary has ever been executed. |
+| FR-PL9 | The Windows application ships as a folder that runs on a machine without the build tools. | Built: CI stages `windeployqt`'s output plus the FFmpeg and libass DLLs and runs the export from that folder with nothing but Windows on `PATH`. The folder still carries two FFmpeg generations, one of them pulled in by vcpkg's libass: a packaging defect, recorded not hidden. |
 
 ### 5.10 Interface (FR-UI)
 

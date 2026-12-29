@@ -245,22 +245,22 @@ The FFmpeg CI builds are configured `--disable-gpl --enable-libopenh264`, and
 
 What ships today:
 
-1. **openh264** (BSD, Cisco) for H.264 on every platform. It is the only encoder
-   that builds identically on Linux, Windows and Android from this repository,
-   which is why it went first.
-2. **FFmpeg's native AAC encoder** for audio.
-3. **libass** for the subtitle raster.
+1. **MediaCodec on Android**, through FFmpeg's `h264_mediacodec` wrapper. The
+   Android FFmpeg is built with `--enable-jni --enable-mediacodec`, the export
+   tries this encoder first, and it is skipped when the device refuses it or when
+   the opened encoder resolves to a pixel format the renderer cannot produce.
+   Wired and inspected, never executed.
+2. **openh264** (BSD, Cisco) for H.264 everywhere else, and the Android fallback.
+   It is the only encoder that builds identically on Linux, Windows and Android
+   from this repository, which is why it came first.
+3. **FFmpeg's native AAC encoder** for audio.
+4. **libass** for the subtitle raster.
 
-What is not wired, in the order it should be tried:
+What is not wired:
 
-1. **MediaCodec on Android.** The hardware path a phone wants: faster, cooler,
-   and able to encode the sizes a phone shoots. It needs a JNI surface and an
-   `AMediaCodec` loop, and the encoder in `src/render` has to become an interface
-   with two implementations instead of one function. Until then, an Android
-   export is a CPU export.
-2. **Media Foundation on Windows**, the same shape of work. `h264_mf` through
-   FFmpeg is the cheapest route to it.
-3. **A licensed software encoder**, if quality measurements ever demand it.
+1. **Media Foundation on Windows.** `h264_mf` through FFmpeg is the cheapest
+   route to it, and it is the same shape of work as the MediaCodec step.
+2. **A licensed software encoder**, if quality measurements ever demand it.
 
 ### 6.4 What the engine already provides for this
 
@@ -295,6 +295,12 @@ export possible, which was the point of keeping it free of media code.
   the shell unpacks them into the cache folder and hands that directory to libass
   as `fontDir`. Without it libass draws nothing, which is exactly what happened
   before the fonts were bundled.
+- **MediaCodec.** Wired through FFmpeg's wrapper rather than a hand-written
+  `AMediaCodec` loop: FFmpeg already handles the surface and byte-buffer modes
+  and the avcC extradata, and a hand-rolled loop would be hundreds of lines that
+  nothing in this repository can execute. CI proves the encoder is inside the
+  APK's libavcodec; it cannot prove it encodes on a device, because no runner
+  here has a hardware encoder or an emulator.
 - **Packaging.** `androiddeployqt` emits an *unsigned* release APK, which cannot
   be installed. CI zipaligns it, signs it with a generated debug key, verifies
   the signature, uploads it, and publishes it as a release asset so there is a
@@ -321,10 +327,14 @@ export possible, which was the point of keeping it free of media code.
   `clipforge_export.exe` against them, and runs the export in the job. vcpkg
   names libass's import library `ass.lib`, so CMake searches for the library
   instead of assuming a file name, and the configure step prints what it found.
-- **Packaging.** `windeployqt` plus a copy of the FFmpeg and libass DLLs next to
-  `ClipForge.exe`, for a folder someone can copy to another machine. Designed,
-  not built: the CI executable runs only because the job puts the DLL directories
-  on `PATH`, which is not something a user can do.
+- **Packaging.** Built: `windeployqt` plus the FFmpeg and libass DLLs next to
+  `ClipForge.exe`, uploaded as the `clipforge-windows-folder` artifact (144 MiB
+  zipped, 309 MB unpacked, 117 DLLs). The job proves the folder is complete by
+  running `clipforge_export.exe` from it with nothing but Windows on `PATH`. Two
+  defects are recorded rather than hidden: the folder carries two FFmpeg
+  generations (avcodec-63 from the LGPL build, avcodec-61 pulled in by vcpkg's
+  libass), and most of its size is `opengl32sw.dll`, `vc_redist.x64.exe` and that
+  duplication.
 
 ## 8. Build and CI
 
@@ -342,8 +352,8 @@ Four CI jobs, all in `.github/workflows/ci.yml`:
 | --- | --- | --- | --- |
 | Linux - engine build and tests (no Qt) | `ubuntu-latest` | The engine builds and all 812 checks pass with only g++ and CMake. A grep fails the job if engine sources include a Qt or FFmpeg header. | none |
 | Linux - headless export (FFmpeg + libass) | `ubuntu-latest` | A test clip is probed, exported with a burned subtitle, ffprobed, and compared against a reference burn made by ffmpeg's own libass. A cancelled export exits 2 and leaves no file. | none |
-| Windows - Qt application (MSVC 2022) | `windows-2022` | Qt 6.8.3 through `aqtinstall`, the application compiles with MSVC, the engine tests pass on a second compiler, and `clipforge_export.exe` produces and verifies an MP4. | `aqtinstall` |
-| Android - APK (arm64-v8a) | `ubuntu-latest` | The media stack is cross-compiled for arm64, the APK is built with Qt for Android and the NDK, the media symbols and FFmpeg libraries are found inside it, and the APK is signed and published. | `aqtinstall` |
+| Windows - Qt application (MSVC 2022) | `windows-2022` | Qt 6.8.3 through `aqtinstall`, the application compiles with MSVC, the engine tests pass on a second compiler, `clipforge_export.exe` produces and verifies an MP4, and a staged folder runs that export with nothing but Windows on `PATH`. | `aqtinstall` |
+| Android - APK (arm64-v8a) | `ubuntu-latest` | The media stack is cross-compiled for arm64, the APK is built with Qt for Android and the NDK, the media symbols and FFmpeg libraries are found inside it, its libavcodec is checked for the MediaCodec encoder, and the APK is signed and published. | `aqtinstall` |
 
 `aqtinstall` is used rather than a third-party installer action so the exact
 Qt version, architecture and modules are visible in the log and pinned in one
@@ -417,7 +427,7 @@ silently unburned export passed an earlier version of the check.
 | --- | --- | --- |
 | 1 | Repository, engine, SRS, architecture, CMake, CI | Done |
 | 2 | `src/media` probing and decoding, `src/render` subtitle burn and export to MP4 on Linux, Windows and Android; fonts bundled; installable APK | Done, with the Android gaps listed in 7.1 |
-| 3 | MediaCodec on Android, Media Foundation on Windows; the Windows folder with its DLLs; install the APK on a real phone and run one export | In progress |
+| 3 | MediaCodec on Android (wired, unproven), the Windows folder with its DLLs (built), installing the APK on a real phone and running one export, Media Foundation on Windows | In progress |
 | 4 | Multi-clip render plan: several clips in order, gaps, audio mixing | Not started |
 | 5 | Audio gain, fades and mixing | Not started |
 | 6 | Thumbnails and waveforms on the timeline | Not started |
@@ -441,3 +451,5 @@ silently unburned export passed an earlier version of the check.
 | D-12 | Fonts shipped as files and handed to libass by directory | Android has no fontconfig; libass needs real font files to draw Arabic |
 | D-13 | CI signs the APK with a generated debug key and publishes it as a release asset | An unsigned APK cannot be installed, and a release asset is a link that needs no GitHub account |
 | D-14 | Verify a subtitle burn by peak luma of the subtitle band against a reference burn | A mean-luma check cannot see a subtitle that covers a small part of the frame |
+| D-15 | MediaCodec through FFmpeg's `h264_mediacodec`, not a hand-written `AMediaCodec` loop | FFmpeg already handles the surface and byte-buffer modes and the extradata; a hand-rolled loop would be hundreds of lines nothing here can execute |
+| D-16 | The export tries encoders in order and names the one it used | A phone that refuses MediaCodec still exports, and the log never has to be guessed at |

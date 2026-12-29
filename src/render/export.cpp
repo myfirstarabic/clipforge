@@ -50,14 +50,10 @@ std::vector<std::string> h264Candidates() {
 }
 
 // A hardware encoder that only accepts surface frames cannot be fed from here:
-// the renderer produces ordinary YUV420P in memory. Such an encoder is skipped
-// rather than opened and fed frames it will reject.
-bool encoderTakesPlanarFrames(const AVCodec* codec) {
-    if (!codec->pix_fmts) return true;  // no published list: let avcodec_open2 decide
-    for (const AVPixelFormat* p = codec->pix_fmts; *p != AV_PIX_FMT_NONE; ++p)
-        if (*p == AV_PIX_FMT_YUV420P) return true;
-    return false;
-}
+// the renderer produces ordinary YUV420P in memory. Whether an encoder can take
+// those frames is decided after it opens, from the pixel format the opened
+// context resolved to - AVCodec::pix_fmts existed in FFmpeg 6 and was removed in
+// 7, and this project builds against both.
 
 struct Session {
     AVFormatContext* in = nullptr;
@@ -159,10 +155,6 @@ ExportResult runExport(ExportSettings s, Session& c, const ExportProgress& progr
             skipped += candidate + " is not in this FFmpeg build; ";
             continue;
         }
-        if (!encoderTakesPlanarFrames(codec)) {
-            skipped += candidate + " wants hardware frames; ";
-            continue;
-        }
         c.vEnc = avcodec_alloc_context3(codec);
         if (!c.vEnc) {
             skipped += candidate + " could not be allocated; ";
@@ -180,6 +172,11 @@ ExportResult runExport(ExportSettings s, Session& c, const ExportProgress& progr
         rc = avcodec_open2(c.vEnc, codec, nullptr);
         if (rc < 0) {
             skipped += candidate + " failed to open (" + avError(rc) + "); ";
+            avcodec_free_context(&c.vEnc);
+            continue;
+        }
+        if (c.vEnc->pix_fmt != AV_PIX_FMT_YUV420P) {
+            skipped += candidate + " needs frames this renderer cannot produce; ";
             avcodec_free_context(&c.vEnc);
             continue;
         }
