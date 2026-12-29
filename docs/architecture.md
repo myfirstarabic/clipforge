@@ -228,14 +228,32 @@ The decisions the code makes, and where each comes from:
 | How much progress? | Encoded frames over the expected count, reported once per frame |
 | What does cancel do? | Stops the loop, closes the muxer, deletes the partial file, returns `Cancelled` |
 
-### 6.2 Why one clip, not the whole timeline
+### 6.2 The timeline path
 
-A render plan for several clips needs decisions this project has not made yet:
-what fills a gap, what happens when two tracks are both visible, and how the
-audio of several clips mixes. Rather than guess at them, this stage exports one
-clip's source range. That is a real, useful operation and it is provable end to
-end. The multi-clip plan is the next piece of `src/render`, and it is the reason
-`Timeline::visibleAt(t)` exists.
+`exportTimeline` (`src/render/timeline_export.cpp`) takes segments in timeline
+order: each segment is a piece of a file at a position on the output, and the
+space between two segments is a gap. It walks the timeline with a cursor, so
+every gap is filled with black frames and silence of exactly the right length.
+
+Two decisions make the output frame-exact:
+
+1. **The frame and sample counts come from the timeline clock**, not from the
+   sources: `round(ms * fps / 1000)` and `round(ms * 48000 / 1000)`. A source
+   that ends early keeps its last picture; a source that never produces a frame
+   shows black. Nothing is stretched to fit.
+2. **The exporter writes each packet's timestamp itself.** openh264 numbers its
+   packets with its own counter, so the timestamps the muxer sees would be
+   consecutive and every gap would vanish. The frame index that was sent is kept
+   in a queue and put back on the packet, which is what makes a cut land on the
+   frame the project says it is on.
+
+Subtitles are drawn at their timeline time, so a cue that crosses a cut is burned
+across it, including over a gap.
+
+What is still missing from the plan: compositing when two video tracks are both
+visible (the exporter takes the first visible video track), and mixing several
+audio clips. Both need decisions the project has not made, and neither is guessed
+at.
 
 ### 6.3 Encoder and licence position
 
@@ -352,8 +370,8 @@ Four CI jobs, all in `.github/workflows/ci.yml`:
 | Job | Runner | What it proves | Qt source |
 | --- | --- | --- | --- |
 | Linux - engine build and tests (no Qt) | `ubuntu-latest` | The engine builds and all 812 checks pass with only g++ and CMake. A grep fails the job if engine sources include a Qt or FFmpeg header. | none |
-| Linux - headless export (FFmpeg + libass) | `ubuntu-latest` | A test clip is probed, exported with a burned subtitle, ffprobed, and compared against a reference burn made by ffmpeg's own libass. A cancelled export exits 2 and leaves no file. | none |
-| Windows - Qt application (MSVC 2022) | `windows-2022` | Qt 6.8.3 through `aqtinstall`, the application compiles with MSVC, the engine tests pass on a second compiler, `clipforge_export.exe` produces and verifies an MP4, and a staged folder runs that export with nothing but Windows on `PATH`. | `aqtinstall` |
+| Linux - headless export (FFmpeg + libass) | `ubuntu-latest` | A test clip is probed, exported with a burned subtitle, ffprobed, and compared against a reference burn made by ffmpeg's own libass. A three-clip project with two gaps and a subtitle across a cut is exported and every cut is checked one frame either side. A cancelled export exits 2 and leaves no file. | none |
+| Windows - Qt application (MSVC 2022) | `windows-2022` | Qt 6.8.3 through `aqtinstall`, the application compiles with MSVC, the engine tests pass on a second compiler, `clipforge_export.exe` produces and verifies an MP4, the same three-clip timeline test runs on MSVC, and a staged folder runs that export with nothing but Windows on `PATH`. | `aqtinstall` |
 | Android - APK (arm64-v8a) | `ubuntu-latest` | The media stack is cross-compiled for arm64, the APK is built with Qt for Android and the NDK, the media symbols and FFmpeg libraries are found inside it, its libavcodec is checked for the MediaCodec encoder, and the APK is signed and published. | `aqtinstall` |
 
 `aqtinstall` is used rather than a third-party installer action so the exact
@@ -391,7 +409,12 @@ What the tests do **not** cover, and nothing else does yet:
 - the media path on Android: linked and packaged, never run.
 
 The media path on Linux and Windows is covered by CI in a different way from the
-engine tests: it runs a real export and checks the file. `tools/verify_export.py`
+engine tests: it runs a real export and checks the file. `tools/timeline_selftest.py`
+builds three solid-colour clips, writes a real `.cfs` with two gaps and two
+subtitle cues (one of them Arabic, one crossing both cuts), exports the project
+and then reads the file back: container, duration, packet count, last frame time,
+the colour inside every clip and gap, the colour one frame either side of every
+cut, and the subtitle band on both sides of a cut. `tools/verify_export.py`
 asks ffprobe for the container, duration and stream codecs, then decodes a frame
 at subtitle time and looks at the subtitle band's peak luma against a reference
 burn of the same ASS at the same time. Peak, not mean: a subtitle covering a
@@ -429,7 +452,7 @@ silently unburned export passed an earlier version of the check.
 | 1 | Repository, engine, SRS, architecture, CMake, CI | Done |
 | 2 | `src/media` probing and decoding, `src/render` subtitle burn and export to MP4 on Linux, Windows and Android; fonts bundled; installable APK | Done, with the Android gaps listed in 7.1 |
 | 3 | MediaCodec on Android (wired, unproven), the Windows folder with its DLLs (built), installing the APK on a real phone and running one export, Media Foundation on Windows | In progress |
-| 4 | Multi-clip render plan: several clips in order, gaps, audio mixing | Not started |
+| 4 | Multi-clip render plan: several clips in order and gaps (built); compositing several video tracks and mixing several audio clips (not started) | In progress |
 | 5 | Audio gain, fades and mixing | Not started |
 | 6 | Thumbnails and waveforms on the timeline | Not started |
 | 7 | Effects, transitions, keyframes, `.cfs` schema 3 | Not started |
@@ -454,3 +477,5 @@ silently unburned export passed an earlier version of the check.
 | D-14 | Verify a subtitle burn by peak luma of the subtitle band against a reference burn | A mean-luma check cannot see a subtitle that covers a small part of the frame |
 | D-15 | MediaCodec through FFmpeg's `h264_mediacodec`, not a hand-written `AMediaCodec` loop | FFmpeg already handles the surface and byte-buffer modes and the extradata; a hand-rolled loop would be hundreds of lines nothing here can execute |
 | D-16 | The export tries encoders in order and names the one it used | A phone that refuses MediaCodec still exports, and the log never has to be guessed at |
+| D-17 | Frame and sample counts come from the timeline clock, never from the sources | A cut lands on the frame the project says it does, whatever the source frame rates are |
+| D-18 | The exporter writes each packet's timestamp itself | openh264 numbers packets with its own counter, so trusting it made every gap vanish and moved every later cut |

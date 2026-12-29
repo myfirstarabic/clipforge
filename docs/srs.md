@@ -68,10 +68,12 @@ videos and adding Arabic subtitles, often offline.
 | UC-7 | Export the finished video with subtitles burned in. |
 | UC-8 | Recover work after the app was killed mid-edit. |
 
-UC-1 to UC-6 are served by the engine today. UC-7 is built for one clip at a time
-(a source range with its audio and its subtitles burned in) and proven by CI on
-Linux and Windows; a whole-timeline export that stitches several clips in order
-is designed, not built. UC-8 is built at the engine level and wired into the
+UC-1 to UC-6 are served by the engine today. UC-7 is built: the first visible
+video track exports in order, with the gaps between clips rendered as black
+frames and silence and the subtitles burned at their timeline time, and it is
+proven by CI on Linux and Windows with a colour check on the frame either side of
+every cut. Compositing several video tracks and mixing several audio clips are
+not built. UC-8 is built at the engine level and wired into the
 shell, which has not been run on a device yet.
 
 ## 4. System context and platforms
@@ -156,7 +158,9 @@ export layer is proven by CI on Linux and Windows and only compiled on Android.
 
 | ID | Requirement | Status |
 | --- | --- | --- |
-| FR-E1 | Export the timeline to a video file with the clips in order and the gaps and cuts preserved. | Partly built: one clip's source range exports, with its cut points and its audio. A whole timeline of several clips is Designed. |
+| FR-E1 | Export the timeline to a video file with the clips in order and the gaps and cuts preserved. | Built for one video track: `exportTimeline` walks the track's clips in order and fills the space between them. Proven in CI on Linux and Windows by a project with three clips, two gaps, and a colour check one frame either side of every cut. Compositing several video tracks is Designed. |
+| FR-E9 | A gap in the timeline exports as black frames and silence of the right length. | Built and proven: the frame inside each gap is black, and the total duration matches the timeline to the frame. |
+| FR-E10 | The exported frame numbering follows the timeline, not the encoder's own counter. | Built: the exporter overrides every packet's timestamp with the frame index it sent, because openh264 numbers packets itself. |
 | FR-E2 | Burn the subtitle document into the exported video. | Built and run in CI on Linux and Windows: libass draws the cues into every frame before encoding, and CI extracts a frame at subtitle time and fails if the pixels did not change. |
 | FR-E3 | Export subtitles as a sidecar SRT or ASS file. | Built |
 | FR-E4 | Choose resolution, bitrate, frame rate and codec at export. | Built for resolution, frame rate, video bitrate and audio bitrate (CLI flags and `ExportSettings`). The codec is fixed to H.264 in MP4, and the interface exposes none of these settings yet. |
@@ -256,10 +260,16 @@ error:
    shared libraries inside the APK.
 6. The APK can be installed by a person. Proof: it is zipaligned and signed, the
    signature is verified, and the file is published as a release asset.
+7. A timeline of several clips exports with its gaps and its cuts on the frame
+   the project says. Proof: `tools/timeline_selftest.py`, run on Linux and
+   Windows, builds three clips and two gaps, exports the project, and checks the
+   container, the duration, the packet count, the last frame time, the colour
+   inside every clip and gap, the colour one frame either side of every cut, and
+   the subtitle band on both sides of a cut.
 7. Nothing in the repository claims a capability these criteria do not
    demonstrate.
 
-Criteria 1 to 6 are met; the run IDs and the errors that had to be fixed are in
+Criteria 1 to 7 are met; the run IDs and the errors that had to be fixed are in
 `docs/ci-status.md`. Criteria 3 to 5 prove the code runs and produces a correct
 file on Linux and Windows. They do not prove anything about a phone: no Android
 binary in this project has been executed, and that is stated wherever the
