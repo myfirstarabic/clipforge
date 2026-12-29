@@ -168,7 +168,9 @@ def main():
     for clip, tone in zip(CLIPS, (440, 660, 880)):
         path = os.path.join(args.workdir, "%s.mp4" % clip["name"])
         make_clip(args.ffmpeg, path, clip["colour"], "3", tone)
-        clip_files.append(path)
+        # Absolute, because the project resolves a relative source against its own
+        # folder and this test writes the project beside the clips, not around them.
+        clip_files.append(os.path.abspath(path))
 
     project = os.path.join(args.workdir, "project.cfs")
     write_project(project, clip_files)
