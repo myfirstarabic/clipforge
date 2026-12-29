@@ -374,9 +374,10 @@ TimelineExportResult runExport(const TimelineExportSettings& s, Session& c,
     // cf::clipGainAt() in the engine, applied to the exporter's own struct.
     auto envelope = [](const TimelineAudioClip& ac, int64_t tMs) -> double {
         if (tMs < ac.timelineStartMs || tMs >= ac.timelineStartMs + ac.durationMs) return 0.0;
+        const int64_t clipDur = ac.clipDurationMs > 0 ? ac.clipDurationMs : ac.durationMs;
         double gain = ac.gain;
-        const int64_t into = tMs - ac.timelineStartMs;
-        const int64_t left = ac.timelineStartMs + ac.durationMs - tMs;
+        const int64_t into = ac.offsetMs + (tMs - ac.timelineStartMs);
+        const int64_t left = clipDur - into;
         if (ac.fadeInMs > 0 && into < ac.fadeInMs) gain *= double(into) / double(ac.fadeInMs);
         if (ac.fadeOutMs > 0 && left < ac.fadeOutMs) gain *= double(left) / double(ac.fadeOutMs);
         return gain;

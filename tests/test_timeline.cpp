@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "timeline/export_plan.hpp"
 #include "timeline/timeline.hpp"
 #include "harness.hpp"
 
@@ -426,6 +427,131 @@ int main() {
         CHECK(t.history().undo());
         CHECK(t.tracks()[0].gain == 0.25);
         CHECK(!t.setTrackGain(999, 1.0));
+    }
+
+
+    // ---- the export plan: range, layers, tracks and fades -------------------
+    {
+        cf::Timeline t;
+        const int v1 = t.tracks()[0].id;
+        const int v2 = t.addTrack(cf::TrackKind::Video, "V2");
+        const int a1 = t.addTrack(cf::TrackKind::Audio, "A1");
+        const int a2 = t.addTrack(cf::TrackKind::Audio, "A2");
+        const int hidden = t.addTrack(cf::TrackKind::Video, "V3");
+        t.setTrackVisible(hidden, false);
+        t.setTrackMuted(a2, true);
+
+        const int c1 = t.addClip(v1, "one.mp4", 0, 0, 2000);
+        const int c2 = t.addClip(v1, "two.mp4", 2000, 500, 2000);
+        const int c3 = t.addClip(v2, "over.mp4", 1000, 0, 1500);
+        t.addClip(a1, "music.wav", 0, 0, 4000);
+        t.addClip(a2, "muted.wav", 0, 0, 4000);
+        t.addClip(hidden, "hidden.mp4", 0, 0, 4000);
+        CHECK(c1 && c2 && c3);
+        t.setClipGain(c3, 0.5);
+        t.setClipFades(c3, 100, 200);
+        t.setTrackGain(a1, 0.25);
+
+        // The whole timeline: two video layers, one audible track, the hidden and
+        // the muted tracks left out.
+        cf::ExportOptions all;
+        cf::ExportPlan plan = cf::planTimelineExport(t, all);
+        CHECK(plan.ok());
+        CHECK(plan.durationMs == 4000);
+        CHECK(plan.startMs == 0);
+        CHECK(plan.fps == 25);
+        int videoClips = 0, audioClips = 0, topLayer = 0;
+        for (const cf::PlannedClip& c : plan.clips) {
+            if (c.video) {
+                ++videoClips;
+                topLayer = std::max(topLayer, c.layer);
+            } else {
+                ++audioClips;
+            }
+            CHECK(c.source != "hidden.mp4");
+            CHECK(c.source != "muted.wav");
+        }
+        CHECK(videoClips == 3);
+        CHECK(audioClips == 1);
+        CHECK(topLayer == 1);
+
+        // The overlay keeps its own gain, fades and place in the stack.
+        for (const cf::PlannedClip& c : plan.clips) {
+            if (c.source != "over.mp4") continue;
+            CHECK(c.layer == 1);
+            CHECK(c.timelineStartMs == 1000);
+            CHECK(c.durationMs == 1500);
+            CHECK(c.gain == 0.5);
+            CHECK(c.fadeInMs == 100 && c.fadeOutMs == 200);
+        }
+        for (const cf::PlannedClip& c : plan.clips) {
+            if (c.source != "music.wav") continue;
+            CHECK(c.trackGain == 0.25);
+            CHECK(!c.video);
+        }
+
+        // A range cuts clips at both ends and rebases them; the source in point
+        // moves with the cut and the clip's own offset is kept for its fades.
+        cf::ExportOptions range;
+        range.useRange = true;
+        range.startMs = 1000;
+        range.endMs = 3000;
+        cf::ExportPlan cut = cf::planTimelineExport(t, range);
+        CHECK(cut.ok());
+        CHECK(cut.startMs == 1000);
+        CHECK(cut.durationMs == 2000);
+        for (const cf::PlannedClip& c : cut.clips) {
+            if (c.source == "one.mp4") {
+                CHECK(c.timelineStartMs == 0);
+                CHECK(c.durationMs == 1000);   // 1000..2000 of the timeline
+                CHECK(c.sourceInMs == 1000);   // the clip started at 0 in its file
+                CHECK(c.offsetMs == 1000);
+            }
+            if (c.source == "two.mp4") {
+                CHECK(c.timelineStartMs == 1000);
+                CHECK(c.durationMs == 1000);   // 2000..3000 of the timeline
+                CHECK(c.sourceInMs == 500);    // its in point, unchanged by the cut
+                CHECK(c.offsetMs == 0);
+            }
+            if (c.source == "over.mp4") {
+                CHECK(c.timelineStartMs == 0);
+                CHECK(c.durationMs == 1500);   // the clip runs to 2500, inside the range
+                CHECK(c.offsetMs == 0);
+                CHECK(c.fadeInMs == 100 && c.fadeOutMs == 200);
+            }
+            if (c.source == "music.wav") {
+                CHECK(c.timelineStartMs == 0);
+                CHECK(c.durationMs == 2000);
+                CHECK(c.sourceInMs == 1000);
+            }
+        }
+
+        // Ranges that cannot produce a file say so instead of exporting nothing.
+        cf::ExportOptions empty = range;
+        empty.startMs = 3000;
+        empty.endMs = 3000;
+        CHECK(!cf::planTimelineExport(t, empty).ok());
+        cf::ExportOptions beyond = range;
+        beyond.startMs = 9000;
+        beyond.endMs = 12000;
+        CHECK(!cf::planTimelineExport(t, beyond).ok());
+
+        cf::Timeline blank;
+        CHECK(!cf::planTimelineExport(blank, cf::ExportOptions{}).ok());
+
+        // A frame rate and size in the options reach the plan; 0 means "let the
+        // exporter ask the file".
+        cf::ExportOptions sized;
+        sized.width = 1280;
+        sized.height = 720;
+        sized.fps = 30;
+        sized.videoBitrateKbps = 6000;
+        const cf::ExportPlan hd = cf::planTimelineExport(t, sized);
+        CHECK(hd.width == 1280 && hd.height == 720);
+        CHECK(hd.fps == 30);
+        CHECK(hd.videoBitrateKbps == 6000);
+        const cf::ExportPlan autoSized = cf::planTimelineExport(t, cf::ExportOptions{});
+        CHECK(autoSized.width == 0 && autoSized.height == 0);
     }
 
     return tst::summary("timeline");

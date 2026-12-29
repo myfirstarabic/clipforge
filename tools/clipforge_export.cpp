@@ -19,6 +19,7 @@
 #include "project/cfs.hpp"
 #include "render/export.hpp"
 #include "render/timeline_export.hpp"
+#include "timeline/export_plan.hpp"
 
 namespace {
 
@@ -45,9 +46,10 @@ void usage() {
                  "  --cancel-after-frames N cancel after N encoded frames (tests cancellation)\n"
                  "\n"
                  "timeline options: --project FILE.cfs --output FILE, plus --size, --fps,\n"
-                 "  --bitrate, --font, --font-file, --font-dir, --no-subs, --write-ass and the\n"
-                 "  two cancel options. The first visible video track is exported, with a gap\n"
-                 "  wherever the timeline has no clip.\n");
+                 "  --bitrate, --start MS, --end MS, --font, --font-file, --font-dir, --no-subs,\n"
+                 "  --write-ass and the two cancel options. Every visible video track is\n"
+                 "  exported and stacked in track order, with a gap wherever the timeline has\n"
+                 "  no clip. --start/--end cut the export to that range of the timeline.\n");
 }
 
 bool takeValue(int argc, char** argv, int& i, const char* name, std::string& out) {
@@ -87,6 +89,8 @@ int doProbe(const std::string& path) {
 int doTimeline(int argc, char** argv) {
     std::string projectPath, output, font = "DejaVu Sans", fontFile, fontDir, size, writeAss;
     long long cancelAfterMs = -1, cancelAfterFrames = -1;
+    long long rangeStart = 0, rangeEnd = 0;
+    bool haveRange = false;
     int fps = 0, bitrate = 4000;
     bool burn = true;
 
@@ -119,6 +123,14 @@ int doTimeline(int argc, char** argv) {
         } else if (a == "--cancel-after-frames") {
             if (!takeValue(argc, argv, i, "--cancel-after-frames", v)) return 1;
             cancelAfterFrames = std::atoll(v.c_str());
+        } else if (a == "--start") {
+            if (!takeValue(argc, argv, i, "--start", v)) return 1;
+            rangeStart = std::atoll(v.c_str());
+            haveRange = true;
+        } else if (a == "--end") {
+            if (!takeValue(argc, argv, i, "--end", v)) return 1;
+            rangeEnd = std::atoll(v.c_str());
+            haveRange = true;
         } else if (a == "--no-subs") {
             burn = false;
         } else {
@@ -140,90 +152,79 @@ int doTimeline(int argc, char** argv) {
         return 1;
     }
 
-    // Every visible video track is exported, in the order the project stores
-    // them: the later one is drawn on top. That is the whole stacking rule.
-    std::vector<const cf::Track*> videoTracks;
-    for (const cf::Track& t : project.timeline.tracks())
-        if (t.kind == cf::TrackKind::Video && t.visible) videoTracks.push_back(&t);
-    if (videoTracks.empty()) {
-        std::fprintf(stderr, "the project has no visible video track\n");
+    // What to export is the engine's answer, not the command line's: the plan
+    // decides the range, the layer order, which tracks are audible and where each
+    // piece sits inside its clip. This command only turns the plan into flags.
+    cf::ExportOptions options;
+    options.fps = fps;
+    options.videoBitrateKbps = bitrate;
+    options.useRange = haveRange;
+    options.startMs = rangeStart;
+    options.endMs = rangeEnd;
+    if (!size.empty()) {
+        const std::size_t x = size.find('x');
+        if (x == std::string::npos) {
+            std::fprintf(stderr, "--size must look like 640x360\n");
+            return 1;
+        }
+        options.width = std::atoi(size.substr(0, x).c_str());
+        options.height = std::atoi(size.substr(x + 1).c_str());
+    }
+
+    const cf::ExportPlan plan = cf::planTimelineExport(project.timeline, options);
+    if (!plan.ok()) {
+        std::fprintf(stderr, "cannot export this project: %s\n", plan.error.c_str());
         return 1;
     }
 
-    cf::TimelineExportSettings settings;
     settings.output = output;
-    settings.fps = fps;
-    settings.videoBitrateKbps = bitrate;
+    settings.width = plan.width;
+    settings.height = plan.height;
+    settings.fps = plan.fps;
+    settings.videoBitrateKbps = plan.videoBitrateKbps;
+    settings.audioBitrateKbps = plan.audioBitrateKbps;
+    settings.totalMs = plan.durationMs;
     settings.fontFile = fontFile;
     settings.fontDir = fontDir;
 
-    int64_t total = 0;
-    for (std::size_t layer = 0; layer < videoTracks.size(); ++layer) {
-        for (const cf::Clip& clip : project.timeline.clips()) {
-            if (clip.track != videoTracks[layer]->id) continue;
+    std::printf("plan: %lld..%lld ms (%lld ms), %d fps%s%s\n",
+                static_cast<long long>(plan.startMs),
+                static_cast<long long>(plan.startMs + plan.durationMs),
+                static_cast<long long>(plan.durationMs), plan.fps,
+                plan.width > 0 ? ", " : "", plan.width > 0 ? "size from the options" : "size from the source");
+
+    int layers = 0;
+    for (const cf::PlannedClip& piece : plan.clips) {
+        if (piece.video) {
+            layers = std::max(layers, piece.layer + 1);
             cf::TimelineSegment seg;
-            seg.source = project.resolve(clip.source);
-            seg.timelineStartMs = clip.start;
-            seg.durationMs = clip.dur;
-            seg.sourceInMs = clip.in;
-            seg.layer = int(layer);
+            seg.source = project.resolve(piece.source);
+            seg.timelineStartMs = piece.timelineStartMs;
+            seg.durationMs = piece.durationMs;
+            seg.sourceInMs = piece.sourceInMs;
+            seg.layer = piece.layer;
             settings.segments.push_back(seg);
-            total = std::max(total, clip.start + clip.dur);
+            std::printf("video: layer %d %s at %lld ms for %lld ms from %lld ms\n", piece.layer,
+                        seg.source.c_str(), static_cast<long long>(seg.timelineStartMs),
+                        static_cast<long long>(seg.durationMs),
+                        static_cast<long long>(seg.sourceInMs));
+        } else {
+            cf::TimelineAudioClip voice;
+            voice.source = project.resolve(piece.source);
+            voice.timelineStartMs = piece.timelineStartMs;
+            voice.durationMs = piece.durationMs;
+            voice.sourceInMs = piece.sourceInMs;
+            voice.gain = piece.gain;
+            voice.trackGain = piece.trackGain;
+            voice.fadeInMs = piece.fadeInMs;
+            voice.fadeOutMs = piece.fadeOutMs;
+            voice.offsetMs = piece.offsetMs;
+            voice.clipDurationMs = piece.clipDurationMs;
+            settings.audio.push_back(voice);
         }
     }
-    if (settings.segments.empty()) {
-        std::fprintf(stderr, "no visible video track has a clip to export\n");
-        return 1;
-    }
-    std::sort(settings.segments.begin(), settings.segments.end(),
-              [](const cf::TimelineSegment& a, const cf::TimelineSegment& b) {
-                  if (a.layer != b.layer) return a.layer < b.layer;
-                  return a.timelineStartMs < b.timelineStartMs;
-              });
-    settings.totalMs = total;
-
-    // Every visible track contributes audio: a video clip's own sound and an
-    // audio track's clip are the same thing to the mixer.
-    for (const cf::Clip& clip : project.timeline.clips()) {
-        const cf::Track* owner = nullptr;
-        for (const cf::Track& t : project.timeline.tracks())
-            if (t.id == clip.track) owner = &t;
-        if (!owner || !owner->visible || owner->muted) continue;
-        cf::TimelineAudioClip voice;
-        voice.source = project.resolve(clip.source);
-        voice.timelineStartMs = clip.start;
-        voice.durationMs = clip.dur;
-        voice.sourceInMs = clip.in;
-        voice.gain = clip.gain;
-        voice.trackGain = owner->gain;
-        voice.fadeInMs = clip.fadeInMs;
-        voice.fadeOutMs = clip.fadeOutMs;
-        settings.audio.push_back(voice);
-    }
-    std::printf("audio: %d clip(s) mixed, %s\n", int(settings.audio.size()),
-                settings.audio.empty() ? "nothing to mix" : "one stereo stream");
-
-    // The plan is printed before the work starts: if the output is wrong, the
-    // first question is always what the exporter thought the timeline was.
-    std::printf("tracks: %d visible video track(s), %d clip(s), %lld ms\n",
-                int(videoTracks.size()), int(settings.segments.size()),
-                static_cast<long long>(total));
-    for (std::size_t layer = 0; layer < videoTracks.size(); ++layer)
-        std::printf("layer %d: %s\n", int(layer), videoTracks[layer]->name.c_str());
-    int64_t cursor = 0;
-    for (const cf::TimelineSegment& seg : settings.segments) {
-        if (seg.timelineStartMs > cursor)
-            std::printf("gap: %lld..%lld ms\n", static_cast<long long>(cursor),
-                        static_cast<long long>(seg.timelineStartMs));
-        std::printf("segment: layer %d %s at %lld ms for %lld ms from %lld ms\n", seg.layer,
-                    seg.source.c_str(),
-                    static_cast<long long>(seg.timelineStartMs),
-                    static_cast<long long>(seg.durationMs),
-                    static_cast<long long>(seg.sourceInMs));
-        cursor = seg.timelineStartMs + seg.durationMs;
-    }
-    if (total > cursor) std::printf("gap: %lld..%lld ms\n", static_cast<long long>(cursor),
-                                    static_cast<long long>(total));
+    std::printf("tracks: %d video layer(s), %d audio clip(s) mixed\n", layers,
+                int(settings.audio.size()));
 
     std::string assText;
     if (burn && !project.subtitles.cues().empty())
@@ -235,16 +236,6 @@ int doTimeline(int argc, char** argv) {
             std::fprintf(stderr, "cannot write %s: %s\n", writeAss.c_str(), error.c_str());
             return 1;
         }
-    }
-
-    if (!size.empty()) {
-        const std::size_t x = size.find('x');
-        if (x == std::string::npos) {
-            std::fprintf(stderr, "--size must look like 640x360\n");
-            return 1;
-        }
-        settings.width = std::atoi(size.substr(0, x).c_str());
-        settings.height = std::atoi(size.substr(x + 1).c_str());
     }
 
     const auto started = std::chrono::steady_clock::now();

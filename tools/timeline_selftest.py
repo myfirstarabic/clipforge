@@ -402,6 +402,53 @@ def main():
                 tone_amplitude(pcm, rate, TONE_B_HZ, 3.2, 0.6, 2))
     check(after <= 0.06, "silence after both audio clips end: %.3f" % after)
 
+
+    # ---- the export settings: size, frame rate and range -------------------
+    # The same project exported twice more, to prove the settings reach the file
+    # rather than the log: a different size and frame rate, and a range that starts
+    # and ends in the middle of a clip.
+    hd = os.path.join(args.workdir, "timeline_hd.mp4")
+    if os.path.exists(hd):
+        os.remove(hd)
+    run([args.export_tool, "timeline", "--project", project, "--output", hd,
+         "--size", "1280x720", "--fps", "30"])
+    hd_info = probe(args.ffprobe, hd)
+    hd_video = [s for s in hd_info["streams"] if s["codec_type"] == "video"][0]
+    check((hd_video["width"], hd_video["height"]) == (1280, 720),
+          "the 720p export is %dx%d" % (hd_video["width"], hd_video["height"]))
+    hd_duration = float(hd_info["format"]["duration"])
+    check(abs(hd_duration - TOTAL_MS / 1000.0) <= 0.06,
+          "the 720p export is %.2f s long" % hd_duration)
+    hd_packets = int(hd_video.get("nb_read_packets") or 0)
+    check(hd_packets == round(TOTAL_MS * 30 / 1000.0),
+          "the 720p export has %d frames at 30 fps, expected %d"
+          % (hd_packets, round(TOTAL_MS * 30 / 1000.0)))
+
+    cut = os.path.join(args.workdir, "timeline_cut.mp4")
+    if os.path.exists(cut):
+        os.remove(cut)
+    run([args.export_tool, "timeline", "--project", project, "--output", cut,
+         "--start", "1000", "--end", "3000"])
+    cut_info = probe(args.ffprobe, cut)
+    cut_duration = float(cut_info["format"]["duration"])
+    check(abs(cut_duration - 2.0) <= 0.06, "the cut export is %.2f s long, expected 2.00" % cut_duration)
+    cut_video = [s for s in cut_info["streams"] if s["codec_type"] == "video"][0]
+    check(int(cut_video.get("nb_read_packets") or 0) == round(2.0 * FPS),
+          "the cut export has %s frames, expected %d"
+          % (cut_video.get("nb_read_packets"), round(2.0 * FPS)))
+    # The range starts inside the red clip, crosses the first gap and lands in the
+    # green one: the pictures prove the range moved the timeline, not just the file.
+    cut_checks = [
+        (0.2, RED, "the red clip, 200 ms into the export"),
+        (1.2, BLACK, "the gap, at 1200 ms into the export"),
+        (1.6, GREEN, "the green clip, at 1600 ms into the export"),
+    ]
+    for seconds, expected, label in cut_checks:
+        actual = frame_rgb(args.ffmpeg, cut, seconds)
+        check(near(actual, expected, args.tolerance),
+              "cut export at %.1f s shows %s: got rgb(%d,%d,%d)"
+              % (seconds, label, *[round(v) for v in actual]))
+
     if failures:
         print("\n%d check(s) failed" % len(failures))
         return 1

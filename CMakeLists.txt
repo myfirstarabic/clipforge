@@ -18,6 +18,7 @@ enable_testing()
 # ---------------------------------------------------------------------------
 add_library(clipforge_engine STATIC
   src/timeline/timeline.cpp
+  src/timeline/export_plan.cpp
   src/subtitles/cue.cpp
   src/subtitles/srt.cpp
   src/subtitles/ass.cpp

@@ -41,6 +41,10 @@ struct TimelineAudioClip {
     double trackGain = 1.0;   // gain of the track the clip sits on
     int64_t fadeInMs = 0;
     int64_t fadeOutMs = 0;
+    // Where this piece sits inside its clip: an export range can cut a clip in the
+    // middle, and the fades belong to the clip, not to the piece.
+    int64_t offsetMs = 0;
+    int64_t clipDurationMs = 0;  // 0 = the same as durationMs
 };
 
 struct TimelineExportSettings {
