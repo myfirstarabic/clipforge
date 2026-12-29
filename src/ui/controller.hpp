@@ -22,6 +22,7 @@
 #include <thread>
 
 #include "android_foreground.hpp"
+#include "android_media.hpp"
 #include <vector>
 
 #ifdef CLIPFORGE_WITH_EXPORT
@@ -188,11 +189,29 @@ public:
             setExportMessage("التصدير شغّال بالفعل");
             return;
         }
-        const QString path = url.isLocalFile() ? url.toLocalFile() : url.toString();
+        // Android: its file dialog answers with a content:// URI, which FFmpeg cannot
+        // open, so the export is written inside the app and copied into the phone's
+        // Movies/ClipForge when it is finished. Everywhere else the file goes exactly
+        // where the user pointed the dialog.
+        QString path;
+        QString displayName;
+#ifdef Q_OS_ANDROID
+        Q_UNUSED(url);
+        displayName = QString("ClipForge-%1.mp4")
+                          .arg(QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss"));
+        path = cf::exportWorkingPath(displayName);
+        if (path.isEmpty()) {
+            setExportMessage("تعذّر تجهيز مجلد التصدير");
+            return;
+        }
+#else
+        path = url.isLocalFile() ? url.toLocalFile() : url.toString();
         if (path.isEmpty()) {
             setExportMessage("اختر مكان الحفظ");
             return;
         }
+        displayName = QFileInfo(path).fileName();
+#endif
 
         cf::ExportOptions options;
         options.width = exportWidth_;
@@ -264,7 +283,7 @@ public:
         // On Android this is what stops the export dying when the user switches
         // apps or turns the screen off; elsewhere it does nothing.
         cf::beginExportForeground();
-        exportThread_ = std::thread([this, settings]() {
+        exportThread_ = std::thread([this, settings, path, displayName]() {
             const cf::TimelineExportResult result = cf::exportTimeline(
                 settings,
                 [this](double f) {
@@ -282,17 +301,28 @@ public:
                 },
                 [this]() { return cancelExport_.load(); });
             exporting_ = false;
-            if (result.status == cf::TimelineExportStatus::Ok)
-                setExportMessage(QString("تم التصدير: %1 إطار، %2×%3 عند %4، فيديو %5 وصوت %6")
-                                     .arg(qulonglong(result.framesWritten))
-                                     .arg(result.width)
-                                     .arg(result.height)
-                                     .arg(result.fps)
-                                     .arg(QString::fromStdString(result.videoEncoder))
-                                     .arg(result.audioEncoder.empty()
-                                              ? QString("بدون")
-                                              : QString::fromStdString(result.audioEncoder)));
-            else if (result.status == cf::TimelineExportStatus::Cancelled)
+            if (result.status == cf::TimelineExportStatus::Ok) {
+                QString message =
+                    QString("تم التصدير: %1 إطار، %2×%3 عند %4، فيديو %5 وصوت %6")
+                        .arg(qulonglong(result.framesWritten))
+                        .arg(result.width)
+                        .arg(result.height)
+                        .arg(result.fps)
+                        .arg(QString::fromStdString(result.videoEncoder))
+                        .arg(result.audioEncoder.empty()
+                                 ? QString("بدون")
+                                 : QString::fromStdString(result.audioEncoder));
+#ifdef Q_OS_ANDROID
+                // Nothing inside the app's own folder is visible to a file manager, so
+                // the finished file is copied out before the user is told it worked. A
+                // failed copy is reported as itself, not as a failed export.
+                const QString where = cf::publishExport(path, displayName);
+                message += where.isEmpty()
+                               ? QString("\nتعذّر نسخ الملف إلى مجلد الأفلام (Movies/ClipForge)")
+                               : QString("\nالملف في: %1").arg(where);
+#endif
+                setExportMessage(message);
+            } else if (result.status == cf::TimelineExportStatus::Cancelled)
                 setExportMessage("تم إلغاء التصدير، ولا يوجد ملف");
             else
                 setExportMessage(QString::fromStdString(result.error));

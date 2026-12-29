@@ -194,7 +194,15 @@ ApplicationWindow {
             Button {
                 text: "تصدير المخطط الزمني"
                 enabled: !app.exporting && app.duration > 0
-                onClicked: exportDialog.open()
+                onClicked: {
+                    // Android has no usable save dialog for this: it answers with a
+                    // content:// URI the exporter cannot open. There the file is written
+                    // and then copied to Movies/ClipForge, and the message says where.
+                    if (Qt.platform.os === "android")
+                        app.exportTimeline("")
+                    else
+                        exportDialog.open()
+                }
             }
             Button {
                 text: "إلغاء"

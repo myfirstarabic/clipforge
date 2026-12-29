@@ -376,7 +376,8 @@ jobs:
               'android.permission.FOREGROUND_SERVICE' \
               'android.permission.FOREGROUND_SERVICE_DATA_SYNC' \
               'android.permission.WAKE_LOCK' \
-              'android.permission.POST_NOTIFICATIONS' ; do
+              'android.permission.POST_NOTIFICATIONS' \
+              'android.permission.WRITE_EXTERNAL_STORAGE' ; do
             if ! printf '%s' "$tree" | grep -q "$want"; then
               echo "::error::the packaged manifest does not declare $want: an export would die in the background"
               exit 1
@@ -405,18 +406,25 @@ jobs:
             exit 1
           fi
           echo "manifest placeholders: all filled"
-          found=0
-          for dex in $(unzip -Z1 "$apk" | grep -E '^classes[0-9]*\.dex$'); do
-            if unzip -p "$apk" "$dex" | strings | grep -q 'com/clipforge/studio/ExportService'; then
-              echo "compiled into: $dex"
-              found=1
+          # The java classes have to be in the dex, not just in the source tree:
+          # ExportService keeps an export alive in the background, MediaPublisher is
+          # what copies the finished file where a file manager can see it.
+          for want_class in \
+              com/clipforge/studio/ExportService \
+              com/clipforge/studio/MediaPublisher ; do
+            found=0
+            for dex in $(unzip -Z1 "$apk" | grep -E '^classes[0-9]*\.dex$'); do
+              if unzip -p "$apk" "$dex" | strings | grep -q "$want_class"; then
+                echo "compiled into $dex: $want_class"
+                found=1
+              fi
+            done
+            if [ "$found" != 1 ]; then
+              echo "::error::$want_class is in no classes.dex: the java was not compiled into the APK"
+              exit 1
             fi
           done
-          if [ "$found" != 1 ]; then
-            echo "::error::ExportService is in no classes.dex: the java was not compiled into the APK"
-            exit 1
-          fi
-          echo "the service is declared, typed dataSync, and its class is inside the APK"
+          echo "the service is declared, typed dataSync, and both classes are inside the APK"
 
       # androiddeployqt produces an *unsigned* release APK, which cannot be
       # installed. A debug key is generated here so the artifact is a file you can
