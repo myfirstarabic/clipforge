@@ -9,8 +9,8 @@ Workflow: `.github/workflows/ci.yml`
 
 ## Current state
 
-Last recorded run: [run 52603117948](https://github.com/myfirstarabic/clipforge/actions/runs/52603117948)
-on commit `056903f`, 2026-12-29. All four jobs pass.
+Last recorded run: [run 52608082929](https://github.com/myfirstarabic/clipforge/actions/runs/52608082929)
+on commit `5522da7`, 2026-12-29. All four jobs pass.
 
 | Job | Result | What it proves |
 | --- | --- | --- |
@@ -43,15 +43,20 @@ PASS: MP4 2.00s, h264 640x360, audio aac, subtitle burned in
 Windows job, the staged folder:
 
 ```
-folder: 1384 files, 304.2 MiB
+dropping a second FFmpeg generation: avcodec-61.dll
+dropping a second FFmpeg generation: avformat-61.dll
+dropping a second FFmpeg generation: avutil-59.dll
+dropping a second FFmpeg generation: swresample-5.dll
+dropping a second FFmpeg generation: swscale-8.dll
+folder: 1379 files, 286.7 MiB
 the staged folder exports on its own
 PASS: MP4 2.00s, h264 640x360, audio aac, subtitle burned in
 ```
 
 The folder is the `clipforge-windows-folder` artifact: `windeployqt`'s Qt DLLs and
-QML imports, the FFmpeg DLLs, libass and its dependencies, `vc_redist.x64.exe`,
-and the two executables. The export above ran with `PATH` reduced to
-`SystemRoot`, so every DLL it loaded came from next to the exe.
+QML imports, one FFmpeg generation, freetype, fribidi and harfbuzz,
+`vc_redist.x64.exe`, and the two executables. The export above ran with `PATH`
+reduced to `SystemRoot`, so every DLL it loaded came from next to the exe.
 
 Android job:
 
@@ -213,6 +218,15 @@ source compiled in three jobs and failed in one. Fixed in `056903f` by asking th
 *opened* encoder context for its pixel format instead, which every version
 answers.
 
+**The Windows folder shipped two FFmpeg generations.** Something in the staging
+chain - vcpkg's libass package, or `windeployqt` following imports - brought a
+second `avcodec` set (`avcodec-61` alongside our `avcodec-63`). Filtering the copy
+at the source did not remove it (the folder stayed at 1384 files), so `5522da7`
+prunes after staging instead: keep exactly the DLL names the LGPL FFmpeg ships,
+drop any other `av*`/`sw*` library, and let the staged export prove nothing it
+needed was dropped. It passed, so libass does not use FFmpeg. 1379 files, 286.7
+MiB.
+
 **The APK was not installable until `b7ea3d1`.** `androiddeployqt` emits
 `android-build-release-unsigned.apk`; the artifact uploaded before this commit
 could not be installed on any device. The job now zipaligns, signs with a
@@ -236,8 +250,8 @@ publishes it as a release asset.
   inside the APK's libavcodec. No Android binary has run, so whether a device
   accepts it, and how fast it is, is unknown. Media Foundation on Windows is not
   wired at all.
-- **The Windows folder carries two FFmpeg generations.** avcodec-63 from the
-  LGPL build and avcodec-61 pulled in by vcpkg's libass; 304 MiB unpacked, much
-  of it `opengl32sw.dll`, `vc_redist.x64.exe` and that duplication. It runs, and
-  the duplication is a defect, not a feature.
+- **The Windows folder is 286.7 MiB.** One FFmpeg generation now, but
+  `opengl32sw.dll` (the software OpenGL fallback) and `vc_redist.x64.exe` are
+  still most of it. Dropping the OpenGL fallback is a decision about which
+  machines the app must open on, not a cleanup.
 - **Debug signature only.** There is no release keystore.

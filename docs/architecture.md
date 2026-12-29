@@ -327,14 +327,15 @@ export possible, which was the point of keeping it free of media code.
   `clipforge_export.exe` against them, and runs the export in the job. vcpkg
   names libass's import library `ass.lib`, so CMake searches for the library
   instead of assuming a file name, and the configure step prints what it found.
-- **Packaging.** Built: `windeployqt` plus the FFmpeg and libass DLLs next to
-  `ClipForge.exe`, uploaded as the `clipforge-windows-folder` artifact (144 MiB
-  zipped, 309 MB unpacked, 117 DLLs). The job proves the folder is complete by
-  running `clipforge_export.exe` from it with nothing but Windows on `PATH`. Two
-  defects are recorded rather than hidden: the folder carries two FFmpeg
-  generations (avcodec-63 from the LGPL build, avcodec-61 pulled in by vcpkg's
-  libass), and most of its size is `opengl32sw.dll`, `vc_redist.x64.exe` and that
-  duplication.
+- **Packaging.** Built: `windeployqt` plus the FFmpeg DLLs and libass's
+  dependencies next to `ClipForge.exe`, uploaded as the
+  `clipforge-windows-folder` artifact (1379 files, 286.7 MiB unpacked). The job
+  proves the folder is complete by running `clipforge_export.exe` from it with
+  nothing but Windows on `PATH`. One defect was found and fixed here: vcpkg's
+  libass package brought a second FFmpeg generation (`avcodec-61` beside our
+  `avcodec-63`), so the staging step now keeps exactly the DLL names the LGPL
+  FFmpeg ships and drops any other `av*`/`sw*` library. What is left of the size
+  is `opengl32sw.dll` and `vc_redist.x64.exe`.
 
 ## 8. Build and CI
 

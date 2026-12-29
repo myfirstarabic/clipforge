@@ -195,7 +195,7 @@ export layer is proven by CI on Linux and Windows and only compiled on Android.
 | FR-PL6 | A function that cannot work on a platform is documented with the reason and an alternative. | Required of every change; the platform READMEs record the current ones |
 | FR-PL7 | The export produces a valid MP4 with a burned subtitle, proven without a person watching. | Built and run in CI on Linux and Windows: ffprobe checks the container, duration, H.264 and AAC, and a pixel check proves the subtitle is on the frame. |
 | FR-PL8 | The same export works on Android. | Compiled only: the arm64 export tool, the media libraries and FFmpeg's MediaCodec wrapper are built and linked into the APK, but no Android binary has ever been executed. |
-| FR-PL9 | The Windows application ships as a folder that runs on a machine without the build tools. | Built: CI stages `windeployqt`'s output plus the FFmpeg and libass DLLs and runs the export from that folder with nothing but Windows on `PATH`. The folder still carries two FFmpeg generations, one of them pulled in by vcpkg's libass: a packaging defect, recorded not hidden. |
+| FR-PL9 | The Windows application ships as a folder that runs on a machine without the build tools. | Built: CI stages `windeployqt`'s output plus the FFmpeg DLLs and libass's dependencies, drops the second FFmpeg generation that vcpkg's libass brought, and runs the export from that folder with nothing but Windows on `PATH`. 1379 files, 286.7 MiB. |
 
 ### 5.10 Interface (FR-UI)
 
