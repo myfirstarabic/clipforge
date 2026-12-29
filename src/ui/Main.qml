@@ -104,15 +104,87 @@ ApplicationWindow {
         }
 
         // --- export ------------------------------------------------------
-        // One honest path: pick a clip, trim it on the timeline, and export it
-        // with the project's subtitles burned in. The work runs on its own
-        // thread, so the interface keeps updating and Cancel really stops it.
+        // The whole timeline, with the settings below, exported with the project's
+        // subtitles burned in. The work runs on its own thread, so the interface
+        // keeps updating and Cancel really stops it.
+        GroupBox {
+            Layout.fillWidth: true
+            title: "إعدادات التصدير"
+            visible: app.exportAvailable
+            ColumnLayout {
+                Layout.fillWidth: true
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label { text: "المقاس" }
+                    ComboBox {
+                        id: sizeBox
+                        Layout.fillWidth: true
+                        model: ["مقاس المصدر", "1080p", "720p", "480p", "360p"]
+                        currentIndex: 0
+                        onActivated: {
+                            const sizes = [[0,0],[1920,1080],[1280,720],[854,480],[640,360]];
+                            app.exportWidth = sizes[currentIndex][0];
+                            app.exportHeight = sizes[currentIndex][1];
+                        }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label { text: "معدّل الإطارات" }
+                    ComboBox {
+                        id: fpsBox
+                        Layout.fillWidth: true
+                        model: ["25", "30", "60"]
+                        currentIndex: 0
+                        onActivated: app.exportFps = parseInt(model[currentIndex])
+                    }
+                    Label { text: "الجودة (kbps)" }
+                    SpinBox {
+                        from: 500
+                        to: 20000
+                        stepSize: 500
+                        value: app.exportBitrate
+                        onValueModified: app.exportBitrate = value
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    CheckBox {
+                        text: "المخطط الزمني كله"
+                        checked: app.exportWholeTimeline
+                        onToggled: app.exportWholeTimeline = checked
+                    }
+                    Label { text: "من (ms)" }
+                    SpinBox {
+                        from: 0
+                        to: Math.max(0, app.duration)
+                        stepSize: 100
+                        value: app.exportStartMs
+                        enabled: !app.exportWholeTimeline
+                        onValueModified: app.exportStartMs = value
+                    }
+                    Label { text: "إلى (ms)" }
+                    SpinBox {
+                        from: 0
+                        to: Math.max(0, app.duration)
+                        stepSize: 100
+                        value: app.exportEndMs > 0 ? app.exportEndMs : app.duration
+                        enabled: !app.exportWholeTimeline
+                        onValueModified: app.exportEndMs = value
+                    }
+                }
+            }
+        }
+
         RowLayout {
             Layout.fillWidth: true
             visible: app.exportAvailable
             Button {
-                text: "تصدير المقطع"
-                enabled: win.clip !== null && !app.exporting
+                text: "تصدير المخطط الزمني"
+                enabled: !app.exporting && app.duration > 0
                 onClicked: exportDialog.open()
             }
             Button {
@@ -142,7 +214,7 @@ ApplicationWindow {
             fileMode: FileDialog.SaveFile
             defaultSuffix: "mp4"
             nameFilters: ["فيديو MP4 (*.mp4)"]
-            onAccepted: if (win.clip !== null) app.exportClip(win.clip.id, selectedFile)
+            onAccepted: app.exportTimeline(selectedFile)
         }
 
         // --- tracks ------------------------------------------------------

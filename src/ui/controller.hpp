@@ -24,6 +24,8 @@
 
 #ifdef CLIPFORGE_WITH_EXPORT
 #include "../render/export.hpp"
+#include "../render/timeline_export.hpp"
+#include "../timeline/export_plan.hpp"
 #endif
 
 #include "../project/cfs.hpp"
@@ -47,6 +49,15 @@ class Controller : public QObject {
     Q_PROPERTY(bool exporting READ exporting NOTIFY exportProgress)
     Q_PROPERTY(double exportFraction READ exportFraction NOTIFY exportProgress)
     Q_PROPERTY(QString exportMessage READ exportMessage NOTIFY exportFinished)
+    // Export settings. 0 for width, height or fps means "ask the source", which is
+    // the same default the engine's plan uses.
+    Q_PROPERTY(int exportWidth READ exportWidth WRITE setExportWidth NOTIFY exportSettingsChanged)
+    Q_PROPERTY(int exportHeight READ exportHeight WRITE setExportHeight NOTIFY exportSettingsChanged)
+    Q_PROPERTY(int exportFps READ exportFps WRITE setExportFps NOTIFY exportSettingsChanged)
+    Q_PROPERTY(int exportBitrate READ exportBitrate WRITE setExportBitrate NOTIFY exportSettingsChanged)
+    Q_PROPERTY(bool exportWholeTimeline READ exportWholeTimeline WRITE setExportWholeTimeline NOTIFY exportSettingsChanged)
+    Q_PROPERTY(int exportStartMs READ exportStartMs WRITE setExportStartMs NOTIFY exportSettingsChanged)
+    Q_PROPERTY(int exportEndMs READ exportEndMs WRITE setExportEndMs NOTIFY exportSettingsChanged)
 
 public:
     explicit Controller(QObject* parent = nullptr) : QObject(parent) {
@@ -147,15 +158,29 @@ public:
     double exportFraction() const { return exportFraction_.load(); }
     QString exportMessage() const { return exportMessage_; }
 
-    Q_INVOKABLE void exportClip(int clipId, const QUrl& url) {
+    // ---- export settings --------------------------------------------------
+    int exportWidth() const { return exportWidth_; }
+    void setExportWidth(int v) { if (v == exportWidth_) return; exportWidth_ = std::max(0, v); emit exportSettingsChanged(); }
+    int exportHeight() const { return exportHeight_; }
+    void setExportHeight(int v) { if (v == exportHeight_) return; exportHeight_ = std::max(0, v); emit exportSettingsChanged(); }
+    int exportFps() const { return exportFps_; }
+    void setExportFps(int v) { if (v == exportFps_) return; exportFps_ = std::max(0, v); emit exportSettingsChanged(); }
+    int exportBitrate() const { return exportBitrate_; }
+    void setExportBitrate(int v) { if (v == exportBitrate_) return; exportBitrate_ = std::max(100, v); emit exportSettingsChanged(); }
+    bool exportWholeTimeline() const { return exportWholeTimeline_; }
+    void setExportWholeTimeline(bool v) { if (v == exportWholeTimeline_) return; exportWholeTimeline_ = v; emit exportSettingsChanged(); }
+    int exportStartMs() const { return exportStartMs_; }
+    void setExportStartMs(int v) { if (v == exportStartMs_) return; exportStartMs_ = std::max(0, v); emit exportSettingsChanged(); }
+    int exportEndMs() const { return exportEndMs_; }
+    void setExportEndMs(int v) { if (v == exportEndMs_) return; exportEndMs_ = std::max(0, v); emit exportSettingsChanged(); }
+
+    // The whole timeline, with the settings above. The engine's plan decides what
+    // that means - the range, the layers, which tracks are audible - and this
+    // function only hands the plan to the exporter.
+    Q_INVOKABLE void exportTimeline(const QUrl& url) {
 #ifdef CLIPFORGE_WITH_EXPORT
         if (exporting_.load()) {
             setExportMessage("التصدير شغّال بالفعل");
-            return;
-        }
-        const cf::Clip* clip = project_.timeline.clip(clipId);
-        if (!clip) {
-            setExportMessage("اختر مقطعاً أولاً");
             return;
         }
         const QString path = url.isLocalFile() ? url.toLocalFile() : url.toString();
@@ -163,20 +188,61 @@ public:
             setExportMessage("اختر مكان الحفظ");
             return;
         }
-        cf::ExportSettings settings;
-        settings.input = project_.resolve(clip->source);
+
+        cf::ExportOptions options;
+        options.width = exportWidth_;
+        options.height = exportHeight_;
+        options.fps = exportFps_;
+        options.videoBitrateKbps = exportBitrate_;
+        options.useRange = !exportWholeTimeline_;
+        options.startMs = exportStartMs_;
+        options.endMs = exportEndMs_;
+
+        const cf::ExportPlan plan = cf::planTimelineExport(project_.timeline, options);
+        if (!plan.ok()) {
+            setExportMessage(QString::fromStdString(plan.error));
+            return;
+        }
+
+        cf::TimelineExportSettings settings;
         settings.output = path.toStdString();
-        settings.inMs = clip->in;
-        settings.outMs = clip->in + clip->dur;
+        settings.width = plan.width;
+        settings.height = plan.height;
+        settings.fps = plan.fps;
+        settings.videoBitrateKbps = plan.videoBitrateKbps;
+        settings.audioBitrateKbps = plan.audioBitrateKbps;
+        settings.totalMs = plan.durationMs;
+        for (const cf::PlannedClip& piece : plan.clips) {
+            if (piece.video) {
+                cf::TimelineSegment seg;
+                seg.source = project_.resolve(piece.source);
+                seg.timelineStartMs = piece.timelineStartMs;
+                seg.durationMs = piece.durationMs;
+                seg.sourceInMs = piece.sourceInMs;
+                seg.layer = piece.layer;
+                settings.segments.push_back(seg);
+            } else {
+                cf::TimelineAudioClip voice;
+                voice.source = project_.resolve(piece.source);
+                voice.timelineStartMs = piece.timelineStartMs;
+                voice.durationMs = piece.durationMs;
+                voice.sourceInMs = piece.sourceInMs;
+                voice.gain = piece.gain;
+                voice.trackGain = piece.trackGain;
+                voice.fadeInMs = piece.fadeInMs;
+                voice.fadeOutMs = piece.fadeOutMs;
+                voice.offsetMs = piece.offsetMs;
+                voice.clipDurationMs = piece.clipDurationMs;
+                settings.audio.push_back(voice);
+            }
+        }
+
         if (!project_.subtitles.cues().empty()) {
-            // Cues live on the project timeline; this path exports one clip, so
-            // it shifts them to start at the clip's in point.
+            // Cues live on the project timeline; the export may start later, so
+            // they move with the range.
             cf::SubtitleList subs;
             subs.replaceAll(project_.subtitles.cues());
-            subs.shift(-clip->in);
-            // Pick the bundled font that can actually draw these cues: Arabic
-            // needs Noto Sans Arabic, Latin is fine with DejaVu. Android has no
-            // fontconfig, so the font has to come from the bundled assets.
+            if (plan.startMs != 0) subs.shift(-plan.startMs);
             const bool rtl = std::any_of(subs.cues().begin(), subs.cues().end(),
                                          [](const cf::Cue& cue) { return cf::hasRtl(cue.text); });
             settings.assText = subs.textAsWithFont(cf::SubtitleList::Format::Ass,
@@ -190,28 +256,31 @@ public:
         setExportMessage("جارٍ التصدير…");
         emit exportProgress();
         exportThread_ = std::thread([this, settings]() {
-            const cf::ExportResult result = cf::exportClip(
-                settings, [this](double f) {
+            const cf::TimelineExportResult result = cf::exportTimeline(
+                settings,
+                [this](double f) {
                     exportFraction_ = f;
                     emit exportProgress();
                 },
                 [this]() { return cancelExport_.load(); });
             exporting_ = false;
-            if (result.status == cf::ExportStatus::Ok)
-                setExportMessage(QString("تم التصدير: %1 إطار، فيديو %2 وصوت %3")
+            if (result.status == cf::TimelineExportStatus::Ok)
+                setExportMessage(QString("تم التصدير: %1 إطار، %2×%3 عند %4، فيديو %5 وصوت %6")
                                      .arg(qulonglong(result.framesWritten))
+                                     .arg(result.width)
+                                     .arg(result.height)
+                                     .arg(result.fps)
                                      .arg(QString::fromStdString(result.videoEncoder))
                                      .arg(result.audioEncoder.empty()
                                               ? QString("بدون")
                                               : QString::fromStdString(result.audioEncoder)));
-            else if (result.status == cf::ExportStatus::Cancelled)
+            else if (result.status == cf::TimelineExportStatus::Cancelled)
                 setExportMessage("تم إلغاء التصدير، ولا يوجد ملف");
             else
                 setExportMessage(QString::fromStdString(result.error));
             emit exportFinished();
         });
 #else
-        Q_UNUSED(clipId);
         Q_UNUSED(url);
         setExportMessage("التصدير غير مبني في هذه النسخة (FFmpeg غير متاح)");
 #endif
@@ -416,6 +485,7 @@ signals:
     void changed();
     void exportProgress();
     void exportFinished();
+    void exportSettingsChanged();
 
 private:
     void setExportMessage(const QString& m) {
@@ -455,5 +525,12 @@ private:
     std::atomic<bool> cancelExport_{false};
     std::atomic<double> exportFraction_{0.0};
     QString exportMessage_;
+    int exportWidth_ = 0;
+    int exportHeight_ = 0;
+    int exportFps_ = 0;
+    int exportBitrate_ = 4000;
+    bool exportWholeTimeline_ = true;
+    int exportStartMs_ = 0;
+    int exportEndMs_ = 0;
     std::thread exportThread_;
 };
