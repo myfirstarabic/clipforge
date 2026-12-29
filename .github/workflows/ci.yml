@@ -96,6 +96,8 @@ jobs:
           "FFMPEG_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           vcpkg install libass:x64-windows
           "LIBASS_ROOT=C:\vcpkg\installed\x64-windows" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "vcpkg lib:"; Get-ChildItem C:\vcpkg\installed\x64-windows\lib | Select-Object -ExpandProperty Name
+          Write-Host "vcpkg include:"; Get-ChildItem C:\vcpkg\installed\x64-windows\include | Select-Object -ExpandProperty Name
 
       - name: Configure
         shell: pwsh

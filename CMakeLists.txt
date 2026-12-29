@@ -96,6 +96,13 @@ elseif(CLIPFORGE_WITH_MEDIA AND WIN32 AND CLIPFORGE_WINDOWS_DEPS)
   # both are pointed at explicitly so the build never guesses.
   set(_ff "${CLIPFORGE_WINDOWS_DEPS}")
   set(_ass "${CLIPFORGE_WINDOWS_LIBASS}")
+  find_library(CLIPFORGE_LIBASS_LIBRARY NAMES ass libass
+               PATHS "${_ass}/lib" "${_ass}/lib/manual-link" NO_DEFAULT_PATH)
+  if(NOT CLIPFORGE_LIBASS_LIBRARY)
+    message(FATAL_ERROR "libass was not found under ${_ass}/lib (looked for ass.lib/libass.lib). "
+                        "Point CLIPFORGE_WINDOWS_LIBASS at the vcpkg installed prefix.")
+  endif()
+  message(STATUS "libass: ${CLIPFORGE_LIBASS_LIBRARY}")
   add_library(clipforge_media STATIC
     src/media/media.cpp
     src/render/subtitle_renderer.cpp
@@ -107,7 +114,7 @@ elseif(CLIPFORGE_WITH_MEDIA AND WIN32 AND CLIPFORGE_WINDOWS_DEPS)
     ${_ff}/lib/swscale.lib
     ${_ff}/lib/swresample.lib
     ${_ff}/lib/avutil.lib
-    ${_ass}/lib/libass.lib)
+    ${CLIPFORGE_LIBASS_LIBRARY})
   add_executable(clipforge_export tools/clipforge_export.cpp)
   target_link_libraries(clipforge_export PRIVATE clipforge_media)
 elseif(CLIPFORGE_WITH_MEDIA AND NOT ANDROID)
