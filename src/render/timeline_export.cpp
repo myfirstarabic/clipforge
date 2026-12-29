@@ -182,44 +182,11 @@ TimelineExportResult runExport(const TimelineExportSettings& s, Session& c,
     int rc = avformat_alloc_output_context2(&c.out, nullptr, "mp4", s.output.c_str());
     if (rc < 0 || !c.out) return fail("cannot create an MP4 muxer");
 
-    const AVCodec* vcodec = nullptr;
     std::string encoderName;
     std::string skipped;
-    for (const std::string& candidate : h264Candidates()) {
-        const AVCodec* codec = avcodec_find_encoder_by_name(candidate.c_str());
-        if (!codec) {
-            skipped += candidate + " is not in this FFmpeg build; ";
-            continue;
-        }
-        c.vEnc = avcodec_alloc_context3(codec);
-        if (!c.vEnc) {
-            skipped += candidate + " could not be allocated; ";
-            continue;
-        }
-        c.vEnc->width = W;
-        c.vEnc->height = H;
-        c.vEnc->time_base = AVRational{1, c.fps};
-        c.vEnc->framerate = AVRational{c.fps, 1};
-        c.vEnc->pix_fmt = AV_PIX_FMT_YUV420P;
-        c.vEnc->bit_rate = int64_t(s.videoBitrateKbps) * 1000;
-        c.vEnc->gop_size = c.fps * 2;
-        c.vEnc->max_b_frames = 0;
-        if (c.out->oformat->flags & AVFMT_GLOBALHEADER) c.vEnc->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
-        rc = avcodec_open2(c.vEnc, codec, nullptr);
-        if (rc < 0) {
-            skipped += candidate + " failed to open (" + avError(rc) + "); ";
-            avcodec_free_context(&c.vEnc);
-            continue;
-        }
-        if (c.vEnc->pix_fmt != AV_PIX_FMT_YUV420P) {
-            skipped += candidate + " needs frames this renderer cannot produce; ";
-            avcodec_free_context(&c.vEnc);
-            continue;
-        }
-        vcodec = codec;
-        encoderName = candidate;
-        break;
-    }
+    const AVCodec* vcodec =
+        openH264Encoder(c.vEnc, W, H, c.fps, s.videoBitrateKbps,
+                        (c.out->oformat->flags & AVFMT_GLOBALHEADER) != 0, encoderName, skipped);
     if (!vcodec)
         return fail("no usable H.264 encoder: " + skipped +
                     "build FFmpeg with libopenh264, or configure with "
@@ -265,11 +232,13 @@ TimelineExportResult runExport(const TimelineExportSettings& s, Session& c,
     c.rgba->width = W;
     c.rgba->height = H;
     if (av_frame_get_buffer(c.rgba, 32) < 0) return fail("cannot allocate the RGBA frame");
-    c.yuv->format = AV_PIX_FMT_YUV420P;
+    // The encoder decides the pixel format: Media Foundation wants NV12 where
+    // openh264 wants planar YUV, and the converter has to produce what it opened.
+    c.yuv->format = c.vEnc->pix_fmt;
     c.yuv->width = W;
     c.yuv->height = H;
     if (av_frame_get_buffer(c.yuv, 32) < 0) return fail("cannot allocate the encoder frame");
-    c.toYuv = sws_getContext(W, H, AV_PIX_FMT_RGBA, W, H, AV_PIX_FMT_YUV420P, SWS_BILINEAR, nullptr,
+    c.toYuv = sws_getContext(W, H, AV_PIX_FMT_RGBA, W, H, c.vEnc->pix_fmt, SWS_BILINEAR, nullptr,
                              nullptr, nullptr);
     if (!c.toYuv) return fail("cannot create the pixel format converter");
 

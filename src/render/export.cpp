@@ -113,52 +113,14 @@ ExportResult runExport(ExportSettings s, Session& c, const ExportProgress& progr
     if (rc < 0 || !c.out) return fail("cannot create an MP4 muxer");
 
     // ---- the H.264 encoder ------------------------------------------------
-    // Every candidate is tried in turn. One that this FFmpeg does not carry, or
-    // that cannot take planar frames, or that refuses to open, is skipped and
-    // named in the error if nothing else works - so a phone that cannot give us
-    // MediaCodec still exports, and the log says which encoder it used.
-    const AVCodec* vcodec = nullptr;
+    // The platform encoder first (MediaCodec on Android, Media Foundation on
+    // Windows), then openh264, then libx264 if the build opted into GPL. A
+    // candidate that is missing or refuses to open is named in the error.
     std::string encoderName;
     std::string skipped;
-    for (const std::string& candidate : h264Candidates()) {
-        const AVCodec* codec = avcodec_find_encoder_by_name(candidate.c_str());
-        if (!codec) {
-            skipped += candidate + " is not in this FFmpeg build; ";
-            continue;
-        }
-        c.vEnc = avcodec_alloc_context3(codec);
-        if (!c.vEnc) {
-            skipped += candidate + " could not be allocated; ";
-            continue;
-        }
-        c.vEnc->width = W;
-        c.vEnc->height = H;
-        c.vEnc->time_base = AVRational{1, fps};
-        c.vEnc->framerate = AVRational{fps, 1};
-        c.vEnc->pix_fmt = AV_PIX_FMT_YUV420P;
-        c.vEnc->bit_rate = int64_t(s.videoBitrateKbps) * 1000;
-        c.vEnc->gop_size = fps * 2;
-        c.vEnc->max_b_frames = 0;
-        if (c.out->oformat->flags & AVFMT_GLOBALHEADER) c.vEnc->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
-        rc = avcodec_open2(c.vEnc, codec, nullptr);
-        if (rc < 0) {
-            skipped += candidate + " failed to open (" + avError(rc) + "); ";
-            avcodec_free_context(&c.vEnc);
-            continue;
-        }
-        // A hardware encoder that only takes surface frames cannot be fed from
-        // here: the renderer produces YUV420P in memory. The opened context says
-        // what it resolved to - AVCodec::pix_fmts existed in FFmpeg 6 and was
-        // removed in 7, and this project builds against both.
-        if (c.vEnc->pix_fmt != AV_PIX_FMT_YUV420P) {
-            skipped += candidate + " needs frames this renderer cannot produce; ";
-            avcodec_free_context(&c.vEnc);
-            continue;
-        }
-        vcodec = codec;
-        encoderName = candidate;
-        break;
-    }
+    const AVCodec* vcodec =
+        openH264Encoder(c.vEnc, W, H, fps, s.videoBitrateKbps,
+                        (c.out->oformat->flags & AVFMT_GLOBALHEADER) != 0, encoderName, skipped);
     if (!vcodec)
         return fail("no usable H.264 encoder: " + skipped +
                     "build FFmpeg with libopenh264, or configure with "
@@ -220,7 +182,7 @@ ExportResult runExport(ExportSettings s, Session& c, const ExportProgress& progr
     rc = av_frame_get_buffer(c.rgba, 32);
     if (rc < 0) return fail("cannot allocate the RGBA frame: " + avError(rc));
 
-    c.yuv->format = AV_PIX_FMT_YUV420P;
+    c.yuv->format = c.vEnc->pix_fmt;
     c.yuv->width = W;
     c.yuv->height = H;
     rc = av_frame_get_buffer(c.yuv, 32);
@@ -233,7 +195,7 @@ ExportResult runExport(ExportSettings s, Session& c, const ExportProgress& progr
                                      : AVPixelFormat(vst->codecpar->format);
     c.toRgba = sws_getContext(srcW, srcH, srcFmt, W, H, AV_PIX_FMT_RGBA, SWS_BILINEAR, nullptr,
                               nullptr, nullptr);
-    c.toYuv = sws_getContext(W, H, AV_PIX_FMT_RGBA, W, H, AV_PIX_FMT_YUV420P, SWS_BILINEAR, nullptr,
+    c.toYuv = sws_getContext(W, H, AV_PIX_FMT_RGBA, W, H, c.vEnc->pix_fmt, SWS_BILINEAR, nullptr,
                              nullptr, nullptr);
     if (!c.toRgba || !c.toYuv) return fail("cannot create the pixel format converters");
 

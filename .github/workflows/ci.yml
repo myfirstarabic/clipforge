@@ -104,6 +104,15 @@ jobs:
           Write-Host "vcpkg lib:"; Get-ChildItem C:\vcpkg\installed\x64-windows\lib | Select-Object -ExpandProperty Name
           Write-Host "vcpkg include:"; Get-ChildItem C:\vcpkg\installed\x64-windows\include | Select-Object -ExpandProperty Name
 
+      # Which H.264 encoders this FFmpeg actually carries. Media Foundation is the
+      # one the export asks for first on Windows; if this list has no h264_mf, the
+      # export says so in its own line rather than pretending.
+      - name: Which H.264 encoders this FFmpeg has
+        shell: pwsh
+        run: |
+          & "$env:FFMPEG_ROOT\bin\ffmpeg.exe" -hide_banner -encoders 2>$null |
+            Select-String -Pattern "264" | ForEach-Object { $_.Line }
+
       - name: Configure
         shell: pwsh
         run: |
