@@ -16,6 +16,12 @@ import subprocess
 import sys
 
 
+# The tools can be pointed at explicitly: a Windows folder that ships its own
+# FFmpeg has no reason for ffprobe to be on PATH, and the check has to work there.
+FFPROBE = "ffprobe"
+FFMPEG = "ffmpeg"
+
+
 def run(cmd):
     proc = subprocess.run(cmd, capture_output=True, text=True)
     return proc.returncode, proc.stdout, proc.stderr
@@ -28,7 +34,7 @@ def fail(message):
 
 def probe(path):
     code, out, err = run([
-        "ffprobe", "-v", "error", "-show_entries",
+        FFPROBE, "-v", "error", "-show_entries",
         "format=duration,format_name:stream=codec_type,codec_name,width,height",
         "-of", "json", path,
     ])
@@ -48,7 +54,7 @@ def band_stats(path, seconds, width, height):
     band_y = int(height * 0.70)
     vf = "crop=%d:%d:0:%d,signalstats,metadata=mode=print:file=-" % (width, band_h, band_y)
     code, out, err = run([
-        "ffmpeg", "-v", "error", "-ss", "%.3f" % seconds, "-i", path, "-frames:v", "1",
+        FFMPEG, "-v", "error", "-ss", "%.3f" % seconds, "-i", path, "-frames:v", "1",
         "-vf", vf, "-f", "null", "-",
     ])
     stats = {}
@@ -77,7 +83,13 @@ def main():
                                         "subtitles filter, used to compare our compositing")
     ap.add_argument("--min-max-rise", type=float, default=80.0)
     ap.add_argument("--min-max-luma", type=float, default=150.0)
+    ap.add_argument("--ffprobe", default="ffprobe", help="path to ffprobe")
+    ap.add_argument("--ffmpeg", default="ffmpeg", help="path to ffmpeg")
     args = ap.parse_args()
+
+    global FFPROBE, FFMPEG
+    FFPROBE = args.ffprobe
+    FFMPEG = args.ffmpeg
 
     info = probe(args.output)
     fmt = info.get("format", {})

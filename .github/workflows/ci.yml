@@ -176,8 +176,10 @@ jobs:
           .\dist\clipforge_export.exe export --input work\source.mp4 --in 1000 --out 3000 `
             --output work\staged.mp4 --srt work\subs.srt --fps 25 --size 640x360
           if ($LASTEXITCODE -ne 0) { Write-Error "the export from the staged folder failed"; exit 1 }
+          # ffprobe is not on PATH any more, so the check is told where it is.
           & $py tools\verify_export.py --output work\staged.mp4 --source work\source.mp4 `
-            --expect-duration 2.0 --width 640 --height 360 --sub-time 1.5 --in-ms 1000
+            --expect-duration 2.0 --width 640 --height 360 --sub-time 1.5 --in-ms 1000 `
+            --ffprobe "$env:FFMPEG_ROOT\bin\ffprobe.exe" --ffmpeg "$env:FFMPEG_ROOT\bin\ffmpeg.exe"
           if ($LASTEXITCODE -ne 0) { Write-Error "the staged export did not verify"; exit 1 }
           Write-Host "the staged folder exports on its own"
 
