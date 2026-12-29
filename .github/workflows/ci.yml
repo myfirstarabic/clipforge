@@ -1,5 +1,10 @@
 name: CI
 
+# The Android job publishes the signed APK as a release asset so there is a
+# public download link that needs no GitHub account.
+permissions:
+  contents: write
+
 on:
   push:
     branches: [main]
@@ -272,12 +277,40 @@ jobs:
             echo "packaged: $lib"
           done
 
-      - name: Upload the APK
+      # androiddeployqt produces an *unsigned* release APK, which cannot be
+      # installed. A debug key is generated here so the artifact is a file you can
+      # actually put on a phone; a real release needs the user's own keystore.
+      - name: Sign the APK so it can be installed
+        run: |
+          BT="$ANDROID_SDK_ROOT/build-tools/34.0.0"
+          keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
+            -alias androiddebugkey -dname "CN=Android Debug,O=Android,C=US" \
+            -keyalg RSA -keysize 2048 -validity 10000
+          "$BT/zipalign" -f -p 4 build-android/android-build/ClipForge.apk ClipForge-aligned.apk
+          "$BT/apksigner" sign --ks debug.keystore --ks-pass pass:android --key-pass pass:android \
+            --out "ClipForge-${GITHUB_SHA:0:7}-arm64-debug.apk" ClipForge-aligned.apk
+          "$BT/apksigner" verify --print-certs "ClipForge-${GITHUB_SHA:0:7}-arm64-debug.apk"
+          ls -l "ClipForge-${GITHUB_SHA:0:7}-arm64-debug.apk"
+
+      - name: Upload the signed APK
         uses: actions/upload-artifact@v4
         with:
           name: clipforge-apk
-          path: build-android/**/*.apk
+          path: ClipForge-*-arm64-debug.apk
           if-no-files-found: error
+
+      - name: Publish the APK as a release asset
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          APK="ClipForge-${GITHUB_SHA:0:7}-arm64-debug.apk"
+          TAG="android-${GITHUB_SHA:0:7}"
+          gh release create "$TAG" "$APK" \
+            --title "ClipForge Studio for Android - ${GITHUB_SHA:0:7}" \
+            --notes "Debug-signed arm64-v8a APK built by CI from commit ${GITHUB_SHA}. Media stack inside: FFmpeg 6.1.2 (LGPL, openh264), libass 0.17.2, freetype, fribidi, harfbuzz. Debug signature: Android will warn about an unknown developer." \
+            || gh release upload "$TAG" "$APK" --clobber
+          gh release view "$TAG" --json url -q .url
 
   # -------------------------------------------------------------------------
   # 4. A real export, checked by something that is not our own code: ffmpeg
