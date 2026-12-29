@@ -154,7 +154,15 @@ jobs:
             "platforms;android-34" \
             "build-tools;34.0.0" \
             "ndk;$ANDROID_NDK_VERSION"
-          ls "$ANDROID_SDK_ROOT/ndk"
+          # The image also ships preview platforms (android-36-ext19 and friends).
+          # Gradle takes the highest installed platform as compileSdk, and aapt2
+          # cannot load the resource table of that preview jar, so the build keeps
+          # only the platform it actually targets.
+          echo "platforms before:"; ls "$ANDROID_SDK_ROOT/platforms"
+          find "$ANDROID_SDK_ROOT/platforms" -mindepth 1 -maxdepth 1 -type d \
+            ! -name 'android-34' -exec rm -rf {} +
+          echo "platforms after:"; ls "$ANDROID_SDK_ROOT/platforms"
+          echo "ndk:"; ls "$ANDROID_SDK_ROOT/ndk"
 
       - name: Configure for Android
         run: |
@@ -162,6 +170,7 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE="$HOME/Qt/$QT_ANDROID_VERSION/$QT_ANDROID_ARCH/lib/cmake/Qt6/qt.toolchain.cmake" \
             -DQT_HOST_PATH="$HOME/Qt/$QT_ANDROID_VERSION/gcc_64" \
             -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
+            -DANDROID_PLATFORM=android-34 \
             -DANDROID_NDK_ROOT="$ANDROID_SDK_ROOT/ndk/$ANDROID_NDK_VERSION" \
             -DCMAKE_BUILD_TYPE=Release
 
