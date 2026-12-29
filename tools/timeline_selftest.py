@@ -62,7 +62,9 @@ def make_clip(ffmpeg, path, colour, seconds, tone):
     run([ffmpeg, "-y", "-v", "error",
          "-f", "lavfi", "-i", "color=c=%s:size=%dx%d:rate=%d:duration=%s" % (rgb, WIDTH, HEIGHT, FPS, seconds),
          "-f", "lavfi", "-i", "sine=frequency=%d:duration=%s" % (tone, seconds),
-         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", path])
+         # mpeg4, not libx264: the Windows job uses an LGPL FFmpeg that has no
+         # libx264, and the fixture has to build on every platform this runs on.
+         "-c:v", "mpeg4", "-q:v", "3", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", path])
 
 
 def write_project(path, clip_files):
