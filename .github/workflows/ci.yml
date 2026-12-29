@@ -160,15 +160,18 @@ jobs:
           Copy-Item $tool.FullName dist\
           & "$qt\windeployqt.exe" --release --no-translations --qmldir src/ui "dist\ClipForge.exe"
           if ($LASTEXITCODE -ne 0) { Write-Error "windeployqt failed"; exit 1 }
-          # One FFmpeg, not two. Our executables link the LGPL FFmpeg above; the
-          # DLLs vcpkg's libass brings carry a different avcodec generation, and a
-          # folder with both in it is a mismatch waiting to happen. libass does not
-          # use FFmpeg, so its FFmpeg DLLs are left out - and the staged export
-          # below fails loudly if that assumption is ever wrong.
           Copy-Item "$env:FFMPEG_ROOT\bin\*.dll" dist\
-          Get-ChildItem "$env:LIBASS_ROOT\bin\*.dll" |
-            Where-Object { $_.Name -notmatch '^(av|sw)[a-z]+-[0-9]+\.dll$' } |
-            Copy-Item -Destination dist\
+          Copy-Item "$env:LIBASS_ROOT\bin\*.dll" dist\
+          # One FFmpeg generation in the folder, not two. Something in this chain
+          # (vcpkg's libass package, or windeployqt following imports) also brings
+          # a second avcodec set; two of them in one folder is a mismatch waiting
+          # to happen. Keep exactly the DLL names the LGPL FFmpeg ships and drop
+          # any other av*/sw* library, then let the staged export below prove that
+          # nothing it needs was dropped.
+          $ours = @(Get-ChildItem "$env:FFMPEG_ROOT\bin\*.dll" | ForEach-Object { $_.Name })
+          Get-ChildItem dist -Filter *.dll |
+            Where-Object { $_.Name -match '^(av|sw)[a-z]+-[0-9]+\.dll$' -and $ours -notcontains $_.Name } |
+            ForEach-Object { Write-Host "dropping a second FFmpeg generation: $($_.Name)"; Remove-Item $_.FullName }
           $sum = (Get-ChildItem dist -Recurse -File | Measure-Object -Property Length -Sum)
           Write-Host "folder: $($sum.Count) files, $([math]::Round($sum.Sum/1MB,1)) MiB"
           Get-ChildItem dist -File | Select-Object -ExpandProperty Name
