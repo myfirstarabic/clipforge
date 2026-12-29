@@ -311,6 +311,10 @@ What ships today:
    tries this encoder first, and it is skipped when the device refuses it or when
    the opened encoder resolves to a pixel format the renderer cannot produce.
    Wired and inspected, never executed.
+1. **Media Foundation on Windows**, through FFmpeg's `h264_mf`. This one is proven:
+   the Windows job's export runs on it and reports `encoder h264_mf` with the MFT
+   name in the log, and the same MP4 and subtitle checks pass. The MFT decides
+   whether to use hardware; the log cannot promise which.
 2. **openh264** (BSD, Cisco) for H.264 everywhere else, and the Android fallback.
    It is the only encoder that builds identically on Linux, Windows and Android
    from this repository, which is why it came first.
@@ -319,9 +323,10 @@ What ships today:
 
 What is not wired:
 
-1. **Media Foundation on Windows.** `h264_mf` through FFmpeg is the cheapest
-   route to it, and it is the same shape of work as the MediaCodec step.
-2. **A licensed software encoder**, if quality measurements ever demand it.
+1. **A licensed software encoder**, if quality measurements ever demand it.
+2. **Any speed measurement.** No export on any platform has been timed, so nothing
+   here claims the platform encoders made it faster - only that they are the ones
+   being used.
 
 ### 6.4 What the engine already provides for this
 

@@ -9,8 +9,8 @@ Workflow: `.github/workflows/ci.yml`
 
 ## Current state
 
-Last recorded run: [run 52625620718](https://github.com/myfirstarabic/clipforge/actions/runs/52625620718)
-on commit `a38af4b`, 2026-12-30. All four jobs pass.
+Last recorded run: [run 52627720143](https://github.com/myfirstarabic/clipforge/actions/runs/52627720143)
+on commit `385c540`, 2026-12-30. All four jobs pass.
 
 | Job | Result | What it proves |
 | --- | --- | --- |
@@ -98,6 +98,16 @@ ok:   cut export at 1.6 s shows the green clip, at 1600 ms into the export: got 
 file back. It checks the container, the duration, the packet count, the last
 frame time, the colour inside every clip and gap, the colour one frame either
 side of every cut, and the subtitle band on both sides of a cut.
+
+Windows job, the encoder it actually used:
+
+```
+ V....D libopenh264          OpenH264 H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10
+ V....D h264_mf              H264 via MediaFoundation (codec h264)
+[h264_mf @ ...] MFT name: 'H264 Encoder MFT'
+video: 640x360 at 25 fps, encoder h264_mf
+PASS: MP4 2.00s, h264 640x360, audio aac, subtitle burned in
+```
 
 Windows job, the staged folder:
 
