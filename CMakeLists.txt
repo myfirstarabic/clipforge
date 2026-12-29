@@ -107,6 +107,10 @@ if(CLIPFORGE_BUILD_APP)
       QML_FILES src/ui/Main.qml)
     target_link_libraries(ClipForge PRIVATE
       Qt6::Quick Qt6::QuickControls2 Qt6::Multimedia clipforge_engine)
+    if(TARGET clipforge_media)
+      target_link_libraries(ClipForge PRIVATE clipforge_media)
+      target_compile_definitions(ClipForge PRIVATE CLIPFORGE_WITH_EXPORT=1)
+    endif()
     target_compile_options(ClipForge PRIVATE
       $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
     set_target_properties(ClipForge PROPERTIES

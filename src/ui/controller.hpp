@@ -17,7 +17,13 @@
 #include <QVariant>
 #include <QVariantList>
 #include <QVariantMap>
+#include <atomic>
+#include <thread>
 #include <vector>
+
+#ifdef CLIPFORGE_WITH_EXPORT
+#include "../render/export.hpp"
+#endif
 
 #include "../project/cfs.hpp"
 
@@ -36,6 +42,10 @@ class Controller : public QObject {
     Q_PROPERTY(QString message READ message NOTIFY changed)
     Q_PROPERTY(QString projectPath READ projectPath NOTIFY changed)
     Q_PROPERTY(QVariantList missingMedia READ missingMedia NOTIFY changed)
+    Q_PROPERTY(bool exportAvailable READ exportAvailable CONSTANT)
+    Q_PROPERTY(bool exporting READ exporting NOTIFY exportProgress)
+    Q_PROPERTY(double exportFraction READ exportFraction NOTIFY exportProgress)
+    Q_PROPERTY(QString exportMessage READ exportMessage NOTIFY exportFinished)
 
 public:
     explicit Controller(QObject* parent = nullptr) : QObject(parent) {
@@ -44,6 +54,11 @@ public:
         QDir().mkpath(root_ + "/media");
         project_.path = (root_ + "/project.cfs").toStdString();
         loadOrRecover();
+    }
+
+    ~Controller() {
+        cancelExport_ = true;
+        if (exportThread_.joinable()) exportThread_.join();
     }
 
     // ---- model snapshots for QML -----------------------------------------
@@ -115,6 +130,86 @@ public:
     QString redoLabel() const { return QString::fromStdString(project_.history().redoLabel()); }
     QString message() const { return message_; }
     QString projectPath() const { return QString::fromStdString(project_.path); }
+
+    // ---- export -----------------------------------------------------------
+    // The export runs on its own thread: the interface keeps repainting while
+    // FFmpeg works, progress comes back per frame, and cancelling stops it and
+    // removes the partial file.
+    bool exportAvailable() const {
+#ifdef CLIPFORGE_WITH_EXPORT
+        return true;
+#else
+        return false;
+#endif
+    }
+    bool exporting() const { return exporting_.load(); }
+    double exportFraction() const { return exportFraction_.load(); }
+    QString exportMessage() const { return exportMessage_; }
+
+    Q_INVOKABLE void exportClip(int clipId, const QUrl& url) {
+#ifdef CLIPFORGE_WITH_EXPORT
+        if (exporting_.load()) {
+            setExportMessage("التصدير شغّال بالفعل");
+            return;
+        }
+        const cf::Clip* clip = project_.timeline.clip(clipId);
+        if (!clip) {
+            setExportMessage("اختر مقطعاً أولاً");
+            return;
+        }
+        const QString path = url.isLocalFile() ? url.toLocalFile() : url.toString();
+        if (path.isEmpty()) {
+            setExportMessage("اختر مكان الحفظ");
+            return;
+        }
+        cf::ExportSettings settings;
+        settings.input = project_.resolve(clip->source);
+        settings.output = path.toStdString();
+        settings.inMs = clip->in;
+        settings.outMs = clip->in + clip->dur;
+        if (!project_.subtitles.cues().empty()) {
+            // Cues live on the project timeline; this path exports one clip, so
+            // it shifts them to start at the clip's in point.
+            cf::SubtitleList subs;
+            subs.replaceAll(project_.subtitles.cues());
+            subs.shift(-clip->in);
+            settings.assText = subs.textAsWithFont(cf::SubtitleList::Format::Ass, "sans-serif");
+        }
+
+        exporting_ = true;
+        cancelExport_ = false;
+        exportFraction_ = 0.0;
+        setExportMessage("جارٍ التصدير…");
+        emit exportProgress();
+        exportThread_ = std::thread([this, settings]() {
+            const cf::ExportResult result = cf::exportClip(
+                settings, [this](double f) {
+                    exportFraction_ = f;
+                    emit exportProgress();
+                },
+                [this]() { return cancelExport_.load(); });
+            exporting_ = false;
+            if (result.status == cf::ExportStatus::Ok)
+                setExportMessage(QString("تم التصدير: %1 إطار، فيديو %2 وصوت %3")
+                                     .arg(qulonglong(result.framesWritten))
+                                     .arg(QString::fromStdString(result.videoEncoder))
+                                     .arg(result.audioEncoder.empty()
+                                              ? QString("بدون")
+                                              : QString::fromStdString(result.audioEncoder)));
+            else if (result.status == cf::ExportStatus::Cancelled)
+                setExportMessage("تم إلغاء التصدير، ولا يوجد ملف");
+            else
+                setExportMessage(QString::fromStdString(result.error));
+            emit exportFinished();
+        });
+#else
+        Q_UNUSED(clipId);
+        Q_UNUSED(url);
+        setExportMessage("التصدير غير مبني في هذه النسخة (FFmpeg غير متاح)");
+#endif
+    }
+
+    Q_INVOKABLE void cancelExport() { cancelExport_ = true; }
 
     // ---- media ------------------------------------------------------------
     // Copies a picked file into the app's media folder and returns the path
@@ -288,8 +383,15 @@ public:
 
 signals:
     void changed();
+    void exportProgress();
+    void exportFinished();
 
 private:
+    void setExportMessage(const QString& m) {
+        exportMessage_ = m;
+        emit exportFinished();
+    }
+
     void loadOrRecover() {
         std::string source;
         std::string err;
@@ -317,4 +419,10 @@ private:
     QString root_;
     QString message_;
     int currentTrack_ = 0;
+
+    std::atomic<bool> exporting_{false};
+    std::atomic<bool> cancelExport_{false};
+    std::atomic<double> exportFraction_{0.0};
+    QString exportMessage_;
+    std::thread exportThread_;
 };

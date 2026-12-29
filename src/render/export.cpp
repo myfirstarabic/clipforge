@@ -319,6 +319,9 @@ ExportResult runExport(ExportSettings s, Session& c, const ExportProgress& progr
     if (oast && c.aDec && c.aEnc) {
         AVStream* ast = c.in->streams[aIdx];
         const int frameSize = c.aEnc->frame_size > 0 ? c.aEnc->frame_size : 1024;
+        if (c.aEnc->ch_layout.nb_channels <= 0 ||
+            c.aEnc->ch_layout.nb_channels > AV_NUM_DATA_POINTERS)
+            return fail("unsupported output channel count");
         c.fifo = av_audio_fifo_alloc(AV_SAMPLE_FMT_FLTP, c.aEnc->ch_layout.nb_channels, 1);
         if (!c.fifo) return fail("cannot allocate the audio buffer");
         c.audioFrame = av_frame_alloc();
@@ -394,6 +397,10 @@ ExportResult runExport(ExportSettings s, Session& c, const ExportProgress& progr
                                         ? inMs
                                         : av_rescale_q(pts, ast->time_base, AVRational{1, 1000});
                 const int converted = swr_get_out_samples(c.swr, c.decoded->nb_samples);
+                if (converted <= 0) {
+                    av_frame_unref(c.decoded);
+                    continue;
+                }
                 uint8_t** planes = nullptr;
                 if (av_samples_alloc_array_and_samples(&planes, nullptr,
                                                        c.aEnc->ch_layout.nb_channels, converted,
@@ -416,9 +423,12 @@ ExportResult runExport(ExportSettings s, Session& c, const ExportProgress& progr
                     if (allowed < keep) keep = std::max<int64_t>(0, allowed);
                 }
                 if (keep > 0) {
+                    // Shifted channel pointers live in their own array: planes[0]
+                    // must stay the allocation base so the free below is valid.
+                    uint8_t* shifted[AV_NUM_DATA_POINTERS] = {nullptr};
                     for (int ch = 0; ch < c.aEnc->ch_layout.nb_channels; ++ch)
-                        planes[ch] += skip * sizeof(float);
-                    if (av_audio_fifo_write(c.fifo, reinterpret_cast<void**>(planes), int(keep)) <
+                        shifted[ch] = planes[ch] + skip * sizeof(float);
+                    if (av_audio_fifo_write(c.fifo, reinterpret_cast<void**>(shifted), int(keep)) <
                         keep) {
                         av_freep(&planes[0]);
                         av_freep(&planes);

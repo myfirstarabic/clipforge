@@ -204,6 +204,7 @@ jobs:
     env:
       FFMPEG_VERSION: '6.1.2'
       FFMPEG_PREFIX: ${{ github.workspace }}/ffmpeg-lgpl
+      ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
     steps:
       - uses: actions/checkout@v4
 
@@ -254,7 +255,11 @@ jobs:
       - name: Configure against the LGPL FFmpeg
         run: |
           export PKG_CONFIG_PATH="$FFMPEG_PREFIX/lib/pkgconfig"
-          cmake -S . -B build-media -DCMAKE_BUILD_TYPE=Release -DCLIPFORGE_BUILD_APP=OFF
+          # Sanitizers on purpose: the export path touches raw frame and audio
+          # buffers, and a bad pointer should name its line instead of dumping core.
+          cmake -S . -B build-media -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCLIPFORGE_BUILD_APP=OFF \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
 
       - name: Build
         run: cmake --build build-media --parallel

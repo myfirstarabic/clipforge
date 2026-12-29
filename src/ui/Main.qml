@@ -103,6 +103,48 @@ ApplicationWindow {
             onMoved: app.setPlayhead(value)
         }
 
+        // --- export ------------------------------------------------------
+        // One honest path: pick a clip, trim it on the timeline, and export it
+        // with the project's subtitles burned in. The work runs on its own
+        // thread, so the interface keeps updating and Cancel really stops it.
+        RowLayout {
+            Layout.fillWidth: true
+            visible: app.exportAvailable
+            Button {
+                text: "تصدير المقطع"
+                enabled: win.clip !== null && !app.exporting
+                onClicked: exportDialog.open()
+            }
+            Button {
+                text: "إلغاء"
+                visible: app.exporting
+                onClicked: app.cancelExport()
+            }
+            ProgressBar {
+                Layout.fillWidth: true
+                visible: app.exporting
+                from: 0
+                to: 1
+                value: app.exportFraction
+            }
+            Label {
+                text: app.exportMessage
+                opacity: 0.8
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                visible: app.exportMessage !== ""
+            }
+        }
+
+        FileDialog {
+            id: exportDialog
+            title: "تصدير MP4"
+            fileMode: FileDialog.SaveFile
+            defaultSuffix: "mp4"
+            nameFilters: ["فيديو MP4 (*.mp4)"]
+            onAccepted: if (win.clip !== null) app.exportClip(win.clip.id, selectedFile)
+        }
+
         // --- tracks ------------------------------------------------------
         RowLayout {
             Layout.fillWidth: true
