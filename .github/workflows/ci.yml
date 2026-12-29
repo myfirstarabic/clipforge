@@ -65,7 +65,7 @@ jobs:
   # -------------------------------------------------------------------------
   windows-qt-app:
     name: Windows - Qt application (MSVC 2022)
-    runs-on: windows-latest
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
 
@@ -80,20 +80,28 @@ jobs:
           python -m aqt install-qt windows desktop $env:QT_DESKTOP_VERSION win64_msvc2022_64 `
             -m qtmultimedia --outputdir C:\Qt
 
+      # The Visual Studio CMake generator could not find an installation on the
+      # hosted runner, so the MSVC environment is set up explicitly and Ninja
+      # drives the build instead of the VS generator.
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
       - name: Configure
         shell: pwsh
         run: |
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+          cmake -S . -B build -G Ninja `
+            -DCMAKE_BUILD_TYPE=Debug `
             -DCMAKE_PREFIX_PATH="C:\Qt\$env:QT_DESKTOP_VERSION\msvc2022_64" `
             -DCLIPFORGE_BUILD_TESTS=ON
 
       - name: Build
         shell: pwsh
-        run: cmake --build build --config Debug --parallel
+        run: cmake --build build --parallel
 
       - name: Run engine tests on MSVC
         shell: pwsh
-        run: ctest --test-dir build -C Debug --output-on-failure
+        run: ctest --test-dir build --output-on-failure
 
       - name: Check the Qt application was produced
         shell: pwsh
@@ -110,6 +118,12 @@ jobs:
   android-apk:
     name: Android - APK (arm64-v8a)
     runs-on: ubuntu-latest
+    env:
+      # The hosted image already carries the Android SDK; android-actions/
+      # setup-android@v3 fails on it because it tries to install a "tools"
+      # package that no longer exists in the SDK repository.
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      ANDROID_HOME: /usr/local/lib/android/sdk
     steps:
       - uses: actions/checkout@v4
 
@@ -130,15 +144,17 @@ jobs:
           python -m aqt install-qt linux android $QT_ANDROID_VERSION $QT_ANDROID_ARCH \
             -m qtmultimedia --outputdir "$HOME/Qt"
 
-      - uses: android-actions/setup-android@v3
-
       - name: Install Android SDK platform, build tools and NDK
         run: |
-          sdkmanager --install \
+          SDKMANAGER="$(ls -d "$ANDROID_SDK_ROOT"/cmdline-tools/*/bin/sdkmanager | head -1)"
+          echo "using $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" --install \
             "platform-tools" \
             "platforms;android-34" \
             "build-tools;34.0.0" \
             "ndk;$ANDROID_NDK_VERSION"
+          ls "$ANDROID_SDK_ROOT/ndk"
 
       - name: Configure for Android
         run: |
@@ -146,7 +162,7 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE="$HOME/Qt/$QT_ANDROID_VERSION/$QT_ANDROID_ARCH/lib/cmake/Qt6/qt.toolchain.cmake" \
             -DQT_HOST_PATH="$HOME/Qt/$QT_ANDROID_VERSION/gcc_64" \
             -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
-            -DANDROID_NDK_ROOT="$ANDROID_NDK_ROOT" \
+            -DANDROID_NDK_ROOT="$ANDROID_SDK_ROOT/ndk/$ANDROID_NDK_VERSION" \
             -DCMAKE_BUILD_TYPE=Release
 
       - name: Build the APK
