@@ -8,7 +8,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- WRITE_EXTERNAL_STORAGE is deliberately not declared here: the export copies
          the finished file into the public Movies folder below Android 10, which needs
-         it, but androiddeployqt already puts it in the manifest through
-         %%INSERT_PERMISSIONS%%, and declaring it twice fails the manifest merger. CI
-         asserts it is in the packaged manifest, so the day it stops being added the
-         build says so. -->
+         it, but androiddeployqt already adds it through the permissions placeholder it
+         fills in, and declaring it twice fails the manifest merger. CI asserts it is in
+         the packaged manifest, so the day it stops being added the build says so.
+         (The placeholder is not spelled out above on purpose: the build substitutes it
+         wherever it appears, comments included.) -->
