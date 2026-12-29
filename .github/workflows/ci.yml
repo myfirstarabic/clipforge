@@ -87,12 +87,24 @@ jobs:
         with:
           arch: x64
 
+      - name: Install an LGPL FFmpeg and libass for MSVC
+        shell: pwsh
+        run: |
+          curl.exe -L -o ffmpeg-lgpl.zip https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl-shared.zip
+          Expand-Archive ffmpeg-lgpl.zip -DestinationPath C:\ffmpeg-dl -Force
+          $root = (Get-ChildItem C:\ffmpeg-dl -Directory | Select-Object -First 1).FullName
+          "FFMPEG_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          vcpkg install libass:x64-windows
+          "LIBASS_ROOT=C:\vcpkg\installed\x64-windows" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       - name: Configure
         shell: pwsh
         run: |
           cmake -S . -B build -G Ninja `
             -DCMAKE_BUILD_TYPE=Debug `
             -DCMAKE_PREFIX_PATH="C:\Qt\$env:QT_DESKTOP_VERSION\msvc2022_64" `
+            -DCLIPFORGE_WINDOWS_DEPS="$env:FFMPEG_ROOT" `
+            -DCLIPFORGE_WINDOWS_LIBASS="$env:LIBASS_ROOT" `
             -DCLIPFORGE_BUILD_TESTS=ON
 
       - name: Build
@@ -109,6 +121,33 @@ jobs:
           $exe = Get-ChildItem -Path build -Recurse -Filter ClipForge.exe | Select-Object -First 1
           if (-not $exe) { Write-Error "ClipForge.exe was not produced"; exit 1 }
           Write-Host "Built: $($exe.FullName)"
+
+      - name: Export a clip with a burned subtitle on Windows
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force work | Out-Null
+          $env:PATH = "$env:FFMPEG_ROOT\bin;$env:LIBASS_ROOT\bin;$env:PATH"
+          ffmpeg -y -v error -f lavfi -i "color=c=0x101010:size=640x360:rate=25:duration=4" `
+                 -f lavfi -i "sine=frequency=440:duration=4" `
+                 -c:v mpeg4 -q:v 3 -c:a aac -shortest work/source.mp4
+          Set-Content -Path work/subs.srt -Encoding ascii -Value @(
+            "1", "00:00:01,000 --> 00:00:02,500", "ClipForge export test", "")
+          .\build\clipforge_export.exe export --input work/source.mp4 --in 1000 --out 3000 `
+            --output work/out.mp4 --srt work/subs.srt --fps 25 --size 640x360 --write-ass work/burned.ass
+          if ($LASTEXITCODE -ne 0) { Write-Error "the export failed"; exit 1 }
+          python tools/verify_export.py --output work/out.mp4 --source work/source.mp4 `
+            --expect-duration 2.0 --width 640 --height 360 --sub-time 1.5 --in-ms 1000
+          if ($LASTEXITCODE -ne 0) { Write-Error "the verification failed"; exit 1 }
+
+      - name: Upload the Windows export
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: clipforge-export-windows
+          path: |
+            work/out.mp4
+            work/source.mp4
+          if-no-files-found: warn
 
   # -------------------------------------------------------------------------
   # 3. The Android APK. Qt for Android plus the NDK, built on a Linux runner.

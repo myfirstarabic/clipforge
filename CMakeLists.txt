@@ -91,6 +91,25 @@ if(CLIPFORGE_WITH_MEDIA AND ANDROID AND CLIPFORGE_ANDROID_DEPS)
     log)
   add_executable(clipforge_export tools/clipforge_export.cpp)
   target_link_libraries(clipforge_export PRIVATE clipforge_media)
+elseif(CLIPFORGE_WITH_MEDIA AND WIN32 AND CLIPFORGE_WINDOWS_DEPS)
+  # Windows: FFmpeg comes from an LGPL shared build (BtbN) and libass from vcpkg;
+  # both are pointed at explicitly so the build never guesses.
+  set(_ff "${CLIPFORGE_WINDOWS_DEPS}")
+  set(_ass "${CLIPFORGE_WINDOWS_LIBASS}")
+  add_library(clipforge_media STATIC
+    src/media/media.cpp
+    src/render/subtitle_renderer.cpp
+    src/render/export.cpp)
+  target_include_directories(clipforge_media PUBLIC ${_ff}/include ${_ass}/include)
+  target_link_libraries(clipforge_media PUBLIC clipforge_engine
+    ${_ff}/lib/avformat.lib
+    ${_ff}/lib/avcodec.lib
+    ${_ff}/lib/swscale.lib
+    ${_ff}/lib/swresample.lib
+    ${_ff}/lib/avutil.lib
+    ${_ass}/lib/libass.lib)
+  add_executable(clipforge_export tools/clipforge_export.cpp)
+  target_link_libraries(clipforge_export PRIVATE clipforge_media)
 elseif(CLIPFORGE_WITH_MEDIA AND NOT ANDROID)
   find_package(PkgConfig QUIET)
   if(PkgConfig_FOUND)
