@@ -160,8 +160,15 @@ jobs:
           Copy-Item $tool.FullName dist\
           & "$qt\windeployqt.exe" --release --no-translations --qmldir src/ui "dist\ClipForge.exe"
           if ($LASTEXITCODE -ne 0) { Write-Error "windeployqt failed"; exit 1 }
+          # One FFmpeg, not two. Our executables link the LGPL FFmpeg above; the
+          # DLLs vcpkg's libass brings carry a different avcodec generation, and a
+          # folder with both in it is a mismatch waiting to happen. libass does not
+          # use FFmpeg, so its FFmpeg DLLs are left out - and the staged export
+          # below fails loudly if that assumption is ever wrong.
           Copy-Item "$env:FFMPEG_ROOT\bin\*.dll" dist\
-          Copy-Item "$env:LIBASS_ROOT\bin\*.dll" dist\
+          Get-ChildItem "$env:LIBASS_ROOT\bin\*.dll" |
+            Where-Object { $_.Name -notmatch '^(av|sw)[a-z]+-[0-9]+\.dll$' } |
+            Copy-Item -Destination dist\
           $sum = (Get-ChildItem dist -Recurse -File | Measure-Object -Property Length -Sum)
           Write-Host "folder: $($sum.Count) files, $([math]::Round($sum.Sum/1MB,1)) MiB"
           Get-ChildItem dist -File | Select-Object -ExpandProperty Name
