@@ -103,6 +103,15 @@ ApplicationWindow {
             onMoved: app.setPlayhead(value)
         }
 
+        // --- timeline strip ----------------------------------------------
+        // The clips where they actually sit: rows per track, blocks with names,
+        // drag to move, edges to trim, and the export range drawn on it.
+        TimelineView {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 250
+            app: app
+        }
+
         // --- export ------------------------------------------------------
         // The whole timeline, with the settings below, exported with the project's
         // subtitles burned in. The work runs on its own thread, so the interface

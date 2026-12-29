@@ -160,7 +160,9 @@ if(CLIPFORGE_BUILD_APP)
     qt_add_qml_module(ClipForge
       URI ClipForge
       VERSION 1.0
-      QML_FILES src/ui/Main.qml
+      QML_FILES
+        src/ui/Main.qml
+        src/ui/TimelineView.qml
       RESOURCES
         assets/fonts/DejaVuSans.ttf
         assets/fonts/NotoSansArabic-Regular.ttf)
