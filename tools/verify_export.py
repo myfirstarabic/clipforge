@@ -112,7 +112,9 @@ def main():
         fail("the subtitle band has no bright pixels (max %.0f -> %.0f): the subtitle was not burned in"
              % (src_max, out_max))
     if args.reference:
-        ref_avg, ref_max = band_stats(args.reference, args.sub_time, args.width, args.height)
+        # The reference burn uses the same (already shifted) ASS against the whole
+        # source, so its subtitle sits at the exported time, not the source time.
+        ref_avg, ref_max = band_stats(args.reference, exported_time, args.width, args.height)
         print("reference burn (ffmpeg subtitles filter): avg %.1f max %.0f" % (ref_avg, ref_max))
         if abs(ref_max - out_max) > 30 or abs(ref_avg - out_avg) > 6:
             fail("our compositing differs from ffmpeg's own libass burn "
