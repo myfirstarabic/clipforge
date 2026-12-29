@@ -177,6 +177,7 @@ int doTimeline(int argc, char** argv) {
         return 1;
     }
 
+    cf::TimelineExportSettings settings;
     settings.output = output;
     settings.width = plan.width;
     settings.height = plan.height;
