@@ -22,6 +22,7 @@ import math
 import os
 import subprocess
 import sys
+import time
 
 FPS = 25
 WIDTH = 640
@@ -288,8 +289,15 @@ def main():
            "--size", "%dx%d" % (WIDTH, HEIGHT), "--fps", str(FPS)]
     if args.font_dir:
         cmd += ["--font-dir", args.font_dir]
+    started = time.monotonic()
     export = run(cmd)
+    export_seconds = time.monotonic() - started
     print(export.stdout.strip())
+    # A number, not a threshold: a shared CI runner is not a phone, and a timing
+    # assertion on it would be flaky. What this gives is a real figure to compare
+    # later instead of a guess about speed.
+    print("timing: %.2f s of video exported in %.2f s (%.2fx realtime)"
+          % (TOTAL_MS / 1000.0, export_seconds, (TOTAL_MS / 1000.0) / max(export_seconds, 0.001)))
 
     info = probe(args.ffprobe, output)
     streams = info["streams"]
@@ -410,8 +418,12 @@ def main():
     hd = os.path.join(args.workdir, "timeline_hd.mp4")
     if os.path.exists(hd):
         os.remove(hd)
+    started_hd = time.monotonic()
     run([args.export_tool, "timeline", "--project", project, "--output", hd,
          "--size", "1280x720", "--fps", "30"])
+    hd_seconds = time.monotonic() - started_hd
+    print("timing: 720p/30 export took %.2f s (%.2fx realtime)"
+          % (hd_seconds, (TOTAL_MS / 1000.0) / max(hd_seconds, 0.001)))
     hd_info = probe(args.ffprobe, hd)
     hd_video = [s for s in hd_info["streams"] if s["codec_type"] == "video"][0]
     check((hd_video["width"], hd_video["height"]) == (1280, 720),
