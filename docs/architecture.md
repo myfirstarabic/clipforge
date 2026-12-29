@@ -376,8 +376,29 @@ export possible, which was the point of keeping it free of media code.
 - **What has not run.** No Android binary from this project has been executed,
   on a device or an emulator. The media stack is linked, packaged and inspected;
   it is not proven to run.
-- **Long exports.** A render that outlives the activity needs a foreground
-  service. Designed.
+- **Long exports.** An export used to die the moment the user left the app:
+  Android freezes or kills an application with no visible activity, and the export
+  is a thread inside that application. It is now held by a foreground service in
+  the same process, `com.clipforge.studio.ExportService`, typed `dataSync`, with a
+  low-importance notification carrying the progress and a partial wake lock so the
+  encode keeps the CPU with the screen off. The C++ side is
+  `src/ui/android_foreground.hpp`: the controller starts the service before the
+  export thread, updates it in 5% steps, and stops it on every exit path including
+  its own destructor. Off Android every call is a no-op.
+- **The manifest is generated, not copied.** A manifest checked into this
+  repository would drift from the Qt version in use and could ship an app that
+  cannot start, because the placeholders `androiddeployqt` fills in (app name, lib
+  name, version) live in Qt's own template. So `CMakeLists.txt` reads
+  `src/android/templates/AndroidManifest.xml` out of the Qt install, injects the
+  service element and its four permissions, and hands the result over as
+  `QT_ANDROID_PACKAGE_SOURCE_DIR` together with the java sources. A missing
+  template, or one without an `<application>` element, fails the configure rather
+  than producing an APK without the service.
+- **What the service cannot do.** Swiping the task away destroys the activity, Qt
+  ends the application, and a service in the same process ends with it. Surviving
+  that needs the export in a separate process, which is not built. Nor is any of
+  this executed: CI proves the declaration and the compiled class are in the APK,
+  which is packaging, not behaviour.
 
 ### 7.2 Windows
 
@@ -487,6 +508,7 @@ silently unburned export passed an earlier version of the check.
 | Qt licence (LGPLv3) on a closed store app | Distribution obligation | Ship Qt as shared libraries (default), document the replacement path, or buy a commercial licence before release |
 | FFmpeg licence and codec patents | Cannot ship a GPL build; H.264/AAC patent fees are the distributor's | Prefer platform encoders; keep the build LGPL; decide before writing the encoder |
 | APK size with Qt + FFmpeg | NFR-8 may be missed | arm64 only, shared Qt, trimmed FFmpeg, stripped archives. Measured 2026-12-29 with the media stack inside: 28.6 MiB signed |
+| The Android foreground service is declared and compiled, never run | The export may still stop when the app goes to the background on a real phone, or the notification may not appear where `POST_NOTIFICATIONS` was refused | The first device test: start an export, press Home, come back, and see whether it finished |
 | Android binaries never executed | The export may fail on a phone for a reason CI cannot see | Installing the published APK and running one export on a real device is the first thing the next stage should do |
 | fribidi (LGPL) linked statically into the Android app | LGPL static linking needs a relink path before distribution | Open item: either ship fribidi as a shared library or provide the object files, decided before any release |
 | Qt shell never run on a device | Interface bugs found late | Next stage starts by installing the CI APK on a phone |

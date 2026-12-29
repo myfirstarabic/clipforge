@@ -188,7 +188,10 @@ if(CLIPFORGE_BUILD_APP)
     # the template cannot be found or does not have the shape this expects: an APK
     # without the service would look fine and lose the export in the background.
     set(_android_package_dir "")
-    if(ANDROID AND CLIPFORGE_WITH_EXPORT)
+    # TARGET clipforge_media, not CLIPFORGE_WITH_EXPORT: that name is a compile
+    # definition handed to the compiler, not a CMake variable, and testing it here
+    # quietly skipped this whole block on the first attempt.
+    if(ANDROID AND TARGET clipforge_media)
       get_filename_component(_qt_prefix "${Qt6_DIR}/../../.." ABSOLUTE)
       set(_qt_template "${_qt_prefix}/src/android/templates/AndroidManifest.xml")
       if(NOT EXISTS "${_qt_template}")
@@ -213,6 +216,11 @@ if(CLIPFORGE_BUILD_APP)
       set(_android_package_dir "${CMAKE_CURRENT_BINARY_DIR}/android-package")
       file(MAKE_DIRECTORY "${_android_package_dir}")
       file(WRITE "${_android_package_dir}/AndroidManifest.xml" "${_manifest}")
+      file(READ "${_android_package_dir}/AndroidManifest.xml" _written)
+      if(NOT _written MATCHES "com.clipforge.studio.ExportService")
+        message(FATAL_ERROR "the export service did not make it into the generated manifest")
+      endif()
+      message(STATUS "Android package source: ${_android_package_dir} (export service declared)")
       # Gradle compiles java from <package dir>/src; the service class lives there.
       file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/android/src" DESTINATION "${_android_package_dir}")
     endif()
