@@ -9,15 +9,15 @@ Workflow: `.github/workflows/ci.yml`
 
 ## Current state
 
-Last recorded run: [run 52627720143](https://github.com/myfirstarabic/clipforge/actions/runs/52627720143)
-on commit `385c540`, 2026-12-30. All four jobs pass.
+Last recorded run: [run 52631917999](https://github.com/myfirstarabic/clipforge/actions/runs/52631917999)
+on commit `bb19737`, 2026-12-30. All four jobs pass.
 
 | Job | Result | What it proves |
 | --- | --- | --- |
-| `Linux - engine build and tests (no Qt)` | **pass** | g++ and CMake build the engine, all 812 checks pass in 5 executables, and a grep fails the job if an engine source includes a Qt or FFmpeg header |
-| `Linux - headless export (FFmpeg + libass)` | **pass** | An LGPL FFmpeg is built from source, a test clip is probed and exported with a burned subtitle, the MP4 is checked with ffprobe and against a reference burn, a three-clip project with two gaps is exported and every cut is checked one frame either side, and a cancelled export exits 2 and leaves no file |
+| `Linux - engine build and tests (no Qt)` | **pass** | g++ and CMake build the engine and all five test programs pass (`ctest` 5/5), and a grep fails the job if an engine source includes a Qt or FFmpeg header |
+| `Linux - headless export (FFmpeg + libass)` | **pass** | An LGPL FFmpeg is built from source, a test clip is probed and exported with a burned subtitle, the MP4 is checked with ffprobe and against a reference burn, a three-clip project with two gaps is exported and every cut is checked one frame either side, and a cancelled export exits 2 and leaves no file. Each export also prints how long it took, so speed is a number and not a claim: on the runner, 6.40 s of video exported in 0.48 s (13.4x realtime) and a 720p/30 export took 1.80 s (3.56x realtime) |
 | `Windows - Qt application (MSVC 2022)` | **pass** | Qt 6.8.3 through `aqtinstall`, MSVC builds the app, the engine tests pass on a second compiler, `clipforge_export.exe` exports and verifies a real MP4, the same three-clip timeline test runs on MSVC, and a staged folder runs that export with nothing but Windows on `PATH` |
-| `Android - APK (arm64-v8a)` | **pass** | The media stack is cross-compiled for arm64, the APK is built, the media symbols and FFmpeg libraries are found inside it, its libavcodec is checked for the MediaCodec encoder, and the APK is signed, verified and published as a release asset |
+| `Android - APK (arm64-v8a)` | **pass** | The media stack is cross-compiled for arm64, the APK is built, the media symbols and FFmpeg libraries are found inside it, its libavcodec is checked for the MediaCodec encoder, the packaged manifest is read out of the APK to prove the export's foreground service, its `dataSync` type and its permissions are really there and that its java class compiled into `classes.dex`, and the APK is signed, verified and published as a release asset |
 
 ### The proof lines
 
