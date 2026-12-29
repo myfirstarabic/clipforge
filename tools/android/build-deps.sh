@@ -5,6 +5,7 @@
 #   openh264  (BSD)      H.264 encoder
 #   freetype  (FTL/GPLv2) glyph rasteriser for libass
 #   fribidi   (LGPL)     bidirectional text, which Arabic needs
+#   harfbuzz  (MIT)      Arabic shaping, which fribidi alone does not do
 #   libass    (ISC)      subtitle rendering
 #   ffmpeg    (LGPL)     demux, decode, scale, resample, encode, mux
 #
@@ -29,6 +30,7 @@ SYSROOT="$TOOLCHAIN/sysroot"
 
 FREETYPE=2.13.2
 FRIBIDI=1.0.13
+HARFBUZZ=8.3.0
 LIBASS=0.17.2
 OPENH264=2.4.1
 FFMPEG=6.1.2
@@ -56,6 +58,31 @@ fetch "https://github.com/fribidi/fribidi/releases/download/v${FRIBIDI}/fribidi-
 ( cd "fribidi-${FRIBIDI}" && ./configure --host="$TARGET" --prefix="$PREFIX" \
     --enable-static --disable-shared --disable-docs CC="$CC" AR="$AR" RANLIB="$RANLIB" \
     CFLAGS="-fPIC -O2" && make -j"$(nproc)" && make install )
+
+echo "== harfbuzz $HARFBUZZ"
+fetch "https://github.com/harfbuzz/harfbuzz/releases/download/${HARFBUZZ}/harfbuzz-${HARFBUZZ}.tar.xz" "harfbuzz-${HARFBUZZ}"
+python3 -m pip install --quiet --user meson
+export PATH="$HOME/.local/bin:$PATH"
+cat > android.cross <<CROSS
+[binaries]
+c = '$CC'
+cpp = '$CXX'
+ar = '$AR'
+strip = '$TOOLCHAIN/bin/llvm-strip'
+pkgconfig = 'pkg-config'
+
+[host_machine]
+system = 'android'
+cpu_family = 'aarch64'
+cpu = 'aarch64'
+endian = 'little'
+CROSS
+( cd "harfbuzz-${HARFBUZZ}" && PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig" \
+    meson setup build-android --cross-file ../android.cross --prefix="$PREFIX" \
+      --default-library=static --buildtype=release \
+      -Dfreetype=enabled -Dglib=disabled -Dgobject=disabled -Dicu=disabled \
+      -Dcairo=disabled -Dtests=disabled -Dutilities=disabled -Ddocs=disabled \
+  && ninja -C build-android && ninja -C build-android install )
 
 echo "== openh264 $OPENH264"
 # openh264's own android makefile only understands the old NDK layout, so the
@@ -90,7 +117,7 @@ echo "== libass $LIBASS"
 fetch "https://github.com/libass/libass/releases/download/${LIBASS}/libass-${LIBASS}.tar.xz" "libass-${LIBASS}"
 ( cd "libass-${LIBASS}" && PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig" PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig" \
     ./configure --host="$TARGET" --prefix="$PREFIX" --enable-static --disable-shared \
-    --disable-fontconfig --disable-harfbuzz --disable-require-system-font-provider --disable-asm \
+    --disable-fontconfig --enable-harfbuzz --disable-require-system-font-provider --disable-asm \
     CC="$CC" CXX="$CXX" AR="$AR" RANLIB="$RANLIB" CFLAGS="-fPIC -O2" CXXFLAGS="-fPIC -O2" \
     && make -j"$(nproc)" && make install )
 

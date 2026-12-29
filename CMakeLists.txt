@@ -79,6 +79,7 @@ if(CLIPFORGE_WITH_MEDIA AND ANDROID AND CLIPFORGE_ANDROID_DEPS)
   target_include_directories(clipforge_media PUBLIC ${_deps}/include)
   target_link_libraries(clipforge_media PUBLIC clipforge_engine
     ${_deps}/lib/libass.a
+    ${_deps}/lib/libharfbuzz.a
     ${_deps}/lib/libfreetype.a
     ${_deps}/lib/libfribidi.a
     ${_deps}/lib/libavformat.a
