@@ -181,7 +181,7 @@ public:
                                          [](const cf::Cue& cue) { return cf::hasRtl(cue.text); });
             settings.assText = subs.textAsWithFont(cf::SubtitleList::Format::Ass,
                                                    rtl ? "Noto Sans Arabic" : "DejaVu Sans");
-            settings.fontDir = bundledFontDir();
+            settings.fontDir = bundledFontDir().toStdString();
         }
 
         exporting_ = true;
