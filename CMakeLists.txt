@@ -179,6 +179,44 @@ if(CLIPFORGE_BUILD_APP)
     endif()
     target_compile_options(ClipForge PRIVATE
       $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+    # Android: an export has to keep running when the user leaves the app, which
+    # means a foreground service declared in the APK's manifest. The manifest is
+    # built from Qt's own template rather than from a copy in this repository,
+    # because the template carries the placeholders androiddeployqt fills in and a
+    # stale copy would ship an app that cannot start. The service declaration and
+    # its permissions are injected into that template here, and the build fails if
+    # the template cannot be found or does not have the shape this expects: an APK
+    # without the service would look fine and lose the export in the background.
+    set(_android_package_dir "")
+    if(ANDROID AND CLIPFORGE_WITH_EXPORT)
+      get_filename_component(_qt_prefix "${Qt6_DIR}/../../.." ABSOLUTE)
+      set(_qt_template "${_qt_prefix}/src/android/templates/AndroidManifest.xml")
+      if(NOT EXISTS "${_qt_template}")
+        message(FATAL_ERROR
+          "Qt's Android manifest template is not at ${_qt_template}. The export "
+          "foreground service is declared in the manifest, so the APK cannot be "
+          "packaged without it. Pass -DCLIPFORGE_QT_ANDROID_TEMPLATE=<dir> to point "
+          "at Qt's src/android/templates directory.")
+      endif()
+      file(READ "${_qt_template}" _manifest)
+      file(READ "${CMAKE_CURRENT_SOURCE_DIR}/android/foreground-permissions.xml" _perms)
+      file(READ "${CMAKE_CURRENT_SOURCE_DIR}/android/foreground-service.xml" _service)
+      string(FIND "${_manifest}" "<application" _has_app)
+      string(FIND "${_manifest}" "</application>" _has_app_end)
+      if(_has_app EQUAL -1 OR _has_app_end EQUAL -1)
+        message(FATAL_ERROR
+          "Qt's Android manifest template at ${_qt_template} has no <application> "
+          "element, so the export service cannot be declared in it.")
+      endif()
+      string(REPLACE "<application" "${_perms}\n    <application" _manifest "${_manifest}")
+      string(REPLACE "</application>" "${_service}\n    </application>" _manifest "${_manifest}")
+      set(_android_package_dir "${CMAKE_CURRENT_BINARY_DIR}/android-package")
+      file(MAKE_DIRECTORY "${_android_package_dir}")
+      file(WRITE "${_android_package_dir}/AndroidManifest.xml" "${_manifest}")
+      # Gradle compiles java from <package dir>/src; the service class lives there.
+      file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/android/src" DESTINATION "${_android_package_dir}")
+    endif()
+
     set_target_properties(ClipForge PROPERTIES
       WIN32_EXECUTABLE ON
       MACOSX_BUNDLE OFF
@@ -187,6 +225,10 @@ if(CLIPFORGE_BUILD_APP)
       QT_ANDROID_VERSION_CODE 3
       QT_ANDROID_TARGET_SDK_VERSION 34
       QT_ANDROID_MIN_SDK_VERSION 23)
+    if(_android_package_dir)
+      set_target_properties(ClipForge PROPERTIES
+        QT_ANDROID_PACKAGE_SOURCE_DIR "${_android_package_dir}")
+    endif()
   else()
     message(STATUS "Qt 6.5+ not found: the engine, the tests and the CLI are built, the app is skipped.")
   endif()

@@ -359,6 +359,51 @@ jobs:
             echo "packaged: $lib"
           done
 
+      # The export has to keep running when the user leaves the app, which on
+      # Android means a foreground service declared in the manifest and its class
+      # inside the dex. Nothing here can run it (no device), so what is checked is
+      # that the packaging really carries both: a manifest that lost the service,
+      # or java that Gradle never compiled, fails the build instead of shipping an
+      # APK whose export dies the moment the user switches apps.
+      - name: Prove the export survives leaving the app
+        run: |
+          BT="$ANDROID_SDK_ROOT/build-tools/34.0.0"
+          apk=$(find build-android -name '*.apk' | head -1)
+          echo "apk: $apk"
+          tree=$("$BT/aapt2" dump xmltree --file AndroidManifest.xml "$apk")
+          for want in \
+              'com.clipforge.studio.ExportService' \
+              'android.permission.FOREGROUND_SERVICE' \
+              'android.permission.FOREGROUND_SERVICE_DATA_SYNC' \
+              'android.permission.WAKE_LOCK' \
+              'android.permission.POST_NOTIFICATIONS' \
+              'dataSync' ; do
+            if ! printf '%s' "$tree" | grep -q "$want"; then
+              echo "::error::the packaged manifest does not declare $want: an export would die in the background"
+              exit 1
+            fi
+            echo "declared: $want"
+          done
+          # androiddeployqt fills these in. A leftover one means the manifest it
+          # packaged is not the one it expects, and the app would not start.
+          if printf '%s' "$tree" | grep -q '%%INSERT'; then
+            echo "::error::a manifest placeholder was left unfilled"
+            exit 1
+          fi
+          echo "manifest placeholders: all filled"
+          found=0
+          for dex in $(unzip -Z1 "$apk" | grep -E '^classes[0-9]*\.dex$'); do
+            if unzip -p "$apk" "$dex" | strings | grep -q 'com/clipforge/studio/ExportService'; then
+              echo "compiled into: $dex"
+              found=1
+            fi
+          done
+          if [ "$found" != 1 ]; then
+            echo "::error::ExportService is in no classes.dex: the java was not compiled into the APK"
+            exit 1
+          fi
+          echo "the service is declared, typed dataSync, and its class is inside the APK"
+
       # androiddeployqt produces an *unsigned* release APK, which cannot be
       # installed. A debug key is generated here so the artifact is a file you can
       # actually put on a phone; a real release needs the user's own keystore.

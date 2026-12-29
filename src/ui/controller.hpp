@@ -20,6 +20,8 @@
 #include <algorithm>
 #include <atomic>
 #include <thread>
+
+#include "android_foreground.hpp"
 #include <vector>
 
 #ifdef CLIPFORGE_WITH_EXPORT
@@ -71,6 +73,9 @@ public:
     ~Controller() {
         cancelExport_ = true;
         if (exportThread_.joinable()) exportThread_.join();
+        // Whatever happened to the export, the notification and the wake lock are
+        // not allowed to outlive it.
+        cf::endExportForeground();
     }
 
     // ---- model snapshots for QML -----------------------------------------
@@ -253,14 +258,27 @@ public:
         exporting_ = true;
         cancelExport_ = false;
         exportFraction_ = 0.0;
+        lastNotifiedPercent = -1;
         setExportMessage("جارٍ التصدير…");
         emit exportProgress();
+        // On Android this is what stops the export dying when the user switches
+        // apps or turns the screen off; elsewhere it does nothing.
+        cf::beginExportForeground();
         exportThread_ = std::thread([this, settings]() {
             const cf::TimelineExportResult result = cf::exportTimeline(
                 settings,
                 [this](double f) {
                     exportFraction_ = f;
                     emit exportProgress();
+                    // The notification follows the export in steps of 5%: one
+                    // intent per frame would be more traffic than the encode.
+                    const int percent = static_cast<int>(f * 100.0);
+                    if (percent - lastNotifiedPercent >= 5) {
+                        lastNotifiedPercent = percent;
+                        QMetaObject::invokeMethod(
+                            this, [percent]() { cf::updateExportForeground(percent); },
+                            Qt::QueuedConnection);
+                    }
                 },
                 [this]() { return cancelExport_.load(); });
             exporting_ = false;
@@ -279,6 +297,8 @@ public:
             else
                 setExportMessage(QString::fromStdString(result.error));
             emit exportFinished();
+            QMetaObject::invokeMethod(this, []() { cf::endExportForeground(); },
+                                      Qt::QueuedConnection);
         });
 #else
         Q_UNUSED(url);
@@ -532,5 +552,7 @@ private:
     bool exportWholeTimeline_ = true;
     int exportStartMs_ = 0;
     int exportEndMs_ = 0;
+    // Only touched by the export thread, reset before it starts.
+    int lastNotifiedPercent = -1;
     std::thread exportThread_;
 };

@@ -1,0 +1,9 @@
+        <!-- ClipForge: the service that keeps an export alive while the app is in
+             the background. It runs in this process, because the export is a
+             thread inside it. stopWithTask stays false so removing the task does
+             not take the service down with it. -->
+        <service
+            android:name="com.clipforge.studio.ExportService"
+            android:exported="false"
+            android:stopWithTask="false"
+            android:foregroundServiceType="dataSync" />

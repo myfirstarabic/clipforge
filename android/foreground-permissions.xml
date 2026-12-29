@@ -1,0 +1,8 @@
+    <!-- ClipForge: an export keeps running when the user leaves the app, so the
+         process needs a foreground service, a wake lock to keep the CPU awake
+         while the screen is off, and permission to post the notification that
+         Android requires for that service. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
