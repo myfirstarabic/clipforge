@@ -9,15 +9,15 @@ Workflow: `.github/workflows/ci.yml`
 
 ## Current state
 
-Last recorded run: [run 52634804796](https://github.com/myfirstarabic/clipforge/actions/runs/52634804796)
-on commit `049f84d`, 2026-12-30. All four jobs pass.
+Last recorded run: [run 52635902499](https://github.com/myfirstarabic/clipforge/actions/runs/52635902499)
+on commit `cfbd44f`, 2026-12-30. All four jobs pass.
 
 | Job | Result | What it proves |
 | --- | --- | --- |
 | `Linux - engine build and tests (no Qt)` | **pass** | g++ and CMake build the engine and all five test programs pass (`ctest` 5/5), and a grep fails the job if an engine source includes a Qt or FFmpeg header |
 | `Linux - headless export (FFmpeg + libass)` | **pass** | An LGPL FFmpeg is built from source, a test clip is probed and exported with a burned subtitle, the MP4 is checked with ffprobe and against a reference burn, a three-clip project with two gaps is exported and every cut is checked one frame either side, and a cancelled export exits 2 and leaves no file. Each export also prints how long it took, so speed is a number and not a claim: on the runner, 6.40 s of video exported in 0.48 s (13.4x realtime) and a 720p/30 export took 1.80 s (3.56x realtime) |
 | `Windows - Qt application (MSVC 2022)` | **pass** | Qt 6.8.3 through `aqtinstall`, MSVC builds the app, the engine tests pass on a second compiler, `clipforge_export.exe` exports and verifies a real MP4, the same three-clip timeline test runs on MSVC, and a staged folder runs that export with nothing but Windows on `PATH` |
-| `Android - APK (arm64-v8a)` | **pass** | The media stack is cross-compiled for arm64, the APK is built, the media symbols and FFmpeg libraries are found inside it, its libavcodec is checked for the MediaCodec encoder, the packaged manifest is read out of the APK to prove the export's foreground service, its `dataSync` type, its permissions and `WRITE_EXTERNAL_STORAGE` are really there, that both java classes (`ExportService` and `MediaPublisher`) compiled into `classes.dex`, and the APK is signed, verified and published as a release asset |
+| `Android - APK (arm64-v8a)` | **pass** | The media stack is cross-compiled for arm64, the APK is built, the media symbols and FFmpeg libraries are found inside it, its libavcodec is checked for the MediaCodec encoder, the packaged manifest is read out of the APK to prove the export's foreground service, its `dataSync` type, its permissions and `WRITE_EXTERNAL_STORAGE` are really there, that both java classes (`ExportService` and `MediaPublisher`) compiled into `classes.dex` with `publish`, `publishDocument` and `copyPickedFile` in it, and the APK is signed, verified and published as a release asset |
 
 ### The proof lines
 
@@ -342,8 +342,11 @@ publishes it as a release asset.
   strip added in `a38af4b` has never been seen on a screen: its layout, its drag
   and trim gestures and its legibility on a phone are all unverified. Compiling is
   not looking.
-- **No performance numbers.** NFR-3 (200 clips + 500 cues under 200 ms) is
-  unmeasured, and no export speed figure exists on any platform.
+- **Export speed is measured on one machine.** The headless job prints it: 6.40 s
+  of video exported in 0.48 s (13.4x realtime), and a 720p/30 export in 1.80 s
+  (3.56x), on a shared Linux runner. That is a desktop CPU with no phone in the
+  picture, so it says nothing about Android. NFR-3 (200 clips + 500 cues under
+  200 ms) is still unmeasured.
 - **Compositing is layering, not blending.** Two visible video tracks composite
   by track order with full opacity; there are no blend modes, no per-clip
   opacity and no transitions between clips.
@@ -352,8 +355,16 @@ publishes it as a release asset.
 - **MediaCodec is wired, never executed.** The Android FFmpeg carries
   `h264_mediacodec`, the export asks for it first, and CI proves the encoder is
   inside the APK's libavcodec. No Android binary has run, so whether a device
-  accepts it, and how fast it is, is unknown. Media Foundation on Windows is not
-  wired at all.
+  accepts it, and how fast it is, is unknown. Media Foundation on Windows is the
+  other way round: `h264_mf` is the encoder the Windows export actually uses, and
+  the job log names it.
+- **The Android storage and background paths are packaged, not run.** The
+  foreground service that keeps an export alive, the MediaStore copy that puts the
+  finished file in `Movies/ClipForge`, and the `Documents/ClipForge` route for
+  subtitles and project copies are all proven present in the APK — declared in the
+  manifest, compiled into the dex. None of them has executed, so whether the file
+  appears in a file manager and whether the notification shows are open
+  questions.
 - **The Windows folder is 286.7 MiB.** One FFmpeg generation now, but
   `opengl32sw.dll` (the software OpenGL fallback) and `vc_redist.x64.exe` are
   still most of it. Dropping the OpenGL fallback is a decision about which
