@@ -140,14 +140,12 @@ int doTimeline(int argc, char** argv) {
         return 1;
     }
 
-    const cf::Track* videoTrack = nullptr;
-    for (const cf::Track& t : project.timeline.tracks()) {
-        if (t.kind == cf::TrackKind::Video && t.visible) {
-            videoTrack = &t;
-            break;
-        }
-    }
-    if (!videoTrack) {
+    // Every visible video track is exported, in the order the project stores
+    // them: the later one is drawn on top. That is the whole stacking rule.
+    std::vector<const cf::Track*> videoTracks;
+    for (const cf::Track& t : project.timeline.tracks())
+        if (t.kind == cf::TrackKind::Video && t.visible) videoTracks.push_back(&t);
+    if (videoTracks.empty()) {
         std::fprintf(stderr, "the project has no visible video track\n");
         return 1;
     }
@@ -160,22 +158,26 @@ int doTimeline(int argc, char** argv) {
     settings.fontDir = fontDir;
 
     int64_t total = 0;
-    for (const cf::Clip& clip : project.timeline.clips()) {
-        if (clip.track != videoTrack->id) continue;
-        cf::TimelineSegment seg;
-        seg.source = project.resolve(clip.source);
-        seg.timelineStartMs = clip.start;
-        seg.durationMs = clip.dur;
-        seg.sourceInMs = clip.in;
-        settings.segments.push_back(seg);
-        total = std::max(total, clip.start + clip.dur);
+    for (std::size_t layer = 0; layer < videoTracks.size(); ++layer) {
+        for (const cf::Clip& clip : project.timeline.clips()) {
+            if (clip.track != videoTracks[layer]->id) continue;
+            cf::TimelineSegment seg;
+            seg.source = project.resolve(clip.source);
+            seg.timelineStartMs = clip.start;
+            seg.durationMs = clip.dur;
+            seg.sourceInMs = clip.in;
+            seg.layer = int(layer);
+            settings.segments.push_back(seg);
+            total = std::max(total, clip.start + clip.dur);
+        }
     }
     if (settings.segments.empty()) {
-        std::fprintf(stderr, "track %s has no clip to export\n", videoTrack->name.c_str());
+        std::fprintf(stderr, "no visible video track has a clip to export\n");
         return 1;
     }
     std::sort(settings.segments.begin(), settings.segments.end(),
               [](const cf::TimelineSegment& a, const cf::TimelineSegment& b) {
+                  if (a.layer != b.layer) return a.layer < b.layer;
                   return a.timelineStartMs < b.timelineStartMs;
               });
     settings.totalMs = total;
@@ -203,14 +205,18 @@ int doTimeline(int argc, char** argv) {
 
     // The plan is printed before the work starts: if the output is wrong, the
     // first question is always what the exporter thought the timeline was.
-    std::printf("track: %s (%d clips, %lld ms)\n", videoTrack->name.c_str(),
-                int(settings.segments.size()), static_cast<long long>(total));
+    std::printf("tracks: %d visible video track(s), %d clip(s), %lld ms\n",
+                int(videoTracks.size()), int(settings.segments.size()),
+                static_cast<long long>(total));
+    for (std::size_t layer = 0; layer < videoTracks.size(); ++layer)
+        std::printf("layer %d: %s\n", int(layer), videoTracks[layer]->name.c_str());
     int64_t cursor = 0;
     for (const cf::TimelineSegment& seg : settings.segments) {
         if (seg.timelineStartMs > cursor)
             std::printf("gap: %lld..%lld ms\n", static_cast<long long>(cursor),
                         static_cast<long long>(seg.timelineStartMs));
-        std::printf("segment: %s at %lld ms for %lld ms from %lld ms\n", seg.source.c_str(),
+        std::printf("segment: layer %d %s at %lld ms for %lld ms from %lld ms\n", seg.layer,
+                    seg.source.c_str(),
                     static_cast<long long>(seg.timelineStartMs),
                     static_cast<long long>(seg.durationMs),
                     static_cast<long long>(seg.sourceInMs));

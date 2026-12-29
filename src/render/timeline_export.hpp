@@ -23,6 +23,10 @@ struct TimelineSegment {
     int64_t timelineStartMs = 0;
     int64_t durationMs = 0;
     int64_t sourceInMs = 0;     // ignored when source is empty
+    // Stacking: 0 is the bottom video track. A higher layer covers a lower one
+    // wherever it has a picture; where it has none, the lower one shows through.
+    // There is no blending and no per-clip opacity.
+    int layer = 0;
 };
 
 // One clip that contributes audio to the mix. The caller fills these from every

@@ -41,11 +41,17 @@ struct Input {
     int vIdx = -1;
     int aIdx = -1;
 
-    ~Input() {
+    void close() {
         if (vDec) avcodec_free_context(&vDec);
         if (aDec) avcodec_free_context(&aDec);
         if (fmt) avformat_close_input(&fmt);
+        vst = nullptr;
+        ast = nullptr;
+        vIdx = -1;
+        aIdx = -1;
     }
+
+    ~Input() { close(); }
 
     bool open(const std::string& path, bool wantAudio, std::string* error) {
         int rc = avformat_open_input(&fmt, path.c_str(), nullptr, nullptr);
@@ -302,23 +308,6 @@ TimelineExportResult runExport(const TimelineExportSettings& s, Session& c,
         ++res.framesWritten;
         if (progress) progress(std::min(1.0, double(res.framesWritten) / double(expected)));
         return drainVideo();
-    };
-
-    auto fillBlack = [&]() {
-        for (int y = 0; y < H; ++y) std::memset(c.rgba->data[0] + size_t(y) * c.rgba->linesize[0], 0, size_t(W) * 4);
-    };
-
-    // A gap is not a segment: it is the space the timeline has between clips, and
-    // it still has to be filled with frames and samples or every later cut moves.
-    auto emitGapVideo = [&](int64_t fromMs, int64_t toMs) -> bool {
-        const int64_t first = framesAt(fromMs, c.fps);
-        const int64_t last = framesAt(toMs, c.fps);
-        for (int64_t i = first; i < last; ++i) {
-            if (cancel && cancel()) return false;
-            fillBlack();
-            if (!encodeRgba(i, (i * 1000) / c.fps)) return false;
-        }
-        return true;
     };
 
     // ---- audio ------------------------------------------------------------
@@ -702,171 +691,195 @@ TimelineExportResult runExport(const TimelineExportSettings& s, Session& c,
         return drainAudio(false);
     };
 
-    // ---- the timeline, segment by segment ---------------------------------
-    int64_t cursor = 0;
-    for (const TimelineSegment& seg : s.segments) {
+    // ---- the timeline: frame by frame, layer by layer ----------------------
+    // Tracks stack in the order the project stores them: the later a video track
+    // appears, the higher it sits, and a lower track shows through wherever the
+    // higher one has no clip. That is a rule the user can see in the timeline.
+    // No blending, no per-clip opacity.
+    int maxLayer = 0;
+    for (const TimelineSegment& seg : s.segments) maxLayer = std::max(maxLayer, seg.layer);
+    std::vector<std::vector<TimelineSegment>> layers(size_t(maxLayer + 1));
+    for (const TimelineSegment& seg : s.segments) layers[size_t(seg.layer)].push_back(seg);
+    for (std::vector<TimelineSegment>& layer : layers)
+        std::sort(layer.begin(), layer.end(),
+                  [](const TimelineSegment& a, const TimelineSegment& b) {
+                      return a.timelineStartMs < b.timelineStartMs;
+                  });
+
+    // One reader per layer: the file it has open, the picture it is showing, and
+    // one decoded frame of lookahead so a frame is never thrown away by mistake.
+    struct LayerReader {
+        std::vector<TimelineSegment> segs;
+        std::size_t index = 0;
+        const TimelineSegment* active = nullptr;
+        Input in;
+        SwsContext* toRgba = nullptr;
+        AVFrame* cur = nullptr;
+        AVFrame* pending = nullptr;
+        bool have = false;
+        bool hasPending = false;
+        bool flushed = false;
+        bool eof = false;
+        int64_t pendingMs = 0;
+        int srcW = 0;
+        int srcH = 0;
+        std::vector<uint8_t> pixels;  // W*H*4, tightly packed
+
+        ~LayerReader() {
+            if (toRgba) sws_freeContext(toRgba);
+            if (cur) av_frame_free(&cur);
+            if (pending) av_frame_free(&pending);
+        }
+    };
+
+    std::deque<LayerReader> readers;
+    for (std::size_t i = 0; i < layers.size(); ++i) {
+        readers.emplace_back();
+        LayerReader& layer = readers.back();
+        layer.segs = layers[i];
+        layer.cur = av_frame_alloc();
+        layer.pending = av_frame_alloc();
+        layer.pixels.assign(size_t(W) * size_t(H) * 4, 0);
+        if (!layer.cur || !layer.pending) return fail("cannot allocate the layer frames");
+    }
+
+    auto frameMsOf = [](AVFrame* frame, AVStream* stream, int64_t fallback) {
+        int64_t pts = frame->best_effort_timestamp;
+        if (pts == AV_NOPTS_VALUE) pts = frame->pts;
+        return pts == AV_NOPTS_VALUE ? fallback
+                                     : av_rescale_q(pts, stream->time_base, AVRational{1, 1000});
+    };
+
+    // Draws one layer at a timeline time into its own buffer. False means the
+    // layer has nothing to show there, and whatever is under it stays visible.
+    auto drawLayer = [&](LayerReader& layer, int64_t tMs) -> bool {
+        while (layer.index < layer.segs.size() &&
+               layer.segs[layer.index].timelineStartMs + layer.segs[layer.index].durationMs <= tMs)
+            ++layer.index;
+        if (layer.index >= layer.segs.size()) return false;
+        const TimelineSegment& seg = layer.segs[layer.index];
+        if (tMs < seg.timelineStartMs) return false;  // a gap on this layer
+        if (seg.source.empty()) return false;
+
+        if (layer.active != &seg) {
+            layer.active = &seg;
+            layer.in.close();
+            layer.have = false;
+            layer.hasPending = false;
+            layer.flushed = false;
+            layer.eof = false;
+            std::string err;
+            if (!layer.in.open(seg.source, false, &err) || layer.in.vIdx < 0) {
+                layer.eof = true;
+                return false;
+            }
+            const int64_t seekTs =
+                av_rescale_q(seg.sourceInMs, AVRational{1, 1000}, layer.in.vst->time_base);
+            if (av_seek_frame(layer.in.fmt, layer.in.vIdx, seekTs, AVSEEK_FLAG_BACKWARD) < 0) {
+                layer.eof = true;
+                return false;
+            }
+            avcodec_flush_buffers(layer.in.vDec);
+            layer.srcW = layer.in.vst->codecpar->width;
+            layer.srcH = layer.in.vst->codecpar->height;
+            const AVPixelFormat srcFmt = layer.in.vDec->pix_fmt != AV_PIX_FMT_NONE
+                                             ? layer.in.vDec->pix_fmt
+                                             : AVPixelFormat(layer.in.vst->codecpar->format);
+            layer.toRgba = sws_getCachedContext(layer.toRgba, layer.srcW, layer.srcH, srcFmt, W, H,
+                                                AV_PIX_FMT_RGBA, SWS_BILINEAR, nullptr, nullptr,
+                                                nullptr);
+            if (!layer.toRgba) {
+                layer.eof = true;
+                return false;
+            }
+        }
+
+        const int64_t targetMs = seg.sourceInMs + (tMs - seg.timelineStartMs);
+        while (true) {
+            if (!layer.hasPending) {
+                if (layer.eof) break;
+                bool got = false;
+                while (!got) {
+                    const int r = avcodec_receive_frame(layer.in.vDec, layer.pending);
+                    if (r == AVERROR(EAGAIN)) {
+                        const int read = av_read_frame(layer.in.fmt, c.pkt);
+                        if (read < 0) {
+                            if (!layer.flushed) {
+                                avcodec_send_packet(layer.in.vDec, nullptr);
+                                layer.flushed = true;
+                                continue;
+                            }
+                            layer.eof = true;
+                            break;
+                        }
+                        if (c.pkt->stream_index != layer.in.vIdx) {
+                            av_packet_unref(c.pkt);
+                            continue;
+                        }
+                        const int sent = avcodec_send_packet(layer.in.vDec, c.pkt);
+                        av_packet_unref(c.pkt);
+                        if (sent < 0) {
+                            layer.eof = true;
+                            break;
+                        }
+                        continue;
+                    }
+                    if (r < 0) {
+                        layer.eof = true;
+                        break;
+                    }
+                    got = true;
+                }
+                if (!got) break;
+                layer.pendingMs = frameMsOf(layer.pending, layer.in.vst, targetMs);
+                layer.hasPending = true;
+            }
+            if (layer.pendingMs > targetMs) break;  // the current picture is the right one
+            av_frame_unref(layer.cur);
+            av_frame_move_ref(layer.cur, layer.pending);
+            layer.hasPending = false;
+            layer.have = true;
+        }
+        if (!layer.have) return false;
+
+        uint8_t* dst[4] = {layer.pixels.data(), nullptr, nullptr, nullptr};
+        const int dstStride[4] = {W * 4, 0, 0, 0};
+        sws_scale(layer.toRgba, layer.cur->data, layer.cur->linesize, 0, layer.srcH, dst, dstStride);
+        return true;
+    };
+
+    const int64_t totalFrames = framesAt(totalMs, c.fps);
+    std::vector<uint8_t> composite(size_t(W) * size_t(H) * 4, 0);
+    for (int64_t i = 0; i < totalFrames; ++i) {
         if (cancel && cancel()) {
             cancelled = true;
             break;
         }
-        if (seg.timelineStartMs > cursor) {
-            if (!emitGapVideo(cursor, seg.timelineStartMs)) {
-                if (cancel && cancel()) {
-                    cancelled = true;
-                    break;
-                }
-                return fail("the encoder rejected a gap frame");
-            }
-            if (s.audio.empty() &&
-                !pushSilence(samplesAt(seg.timelineStartMs) - samplesAt(cursor)))
-                return fail("cannot encode the silence of a gap");
-            cursor = seg.timelineStartMs;
+        const int64_t tMs = (i * 1000) / c.fps;
+        std::fill(composite.begin(), composite.end(), 0);
+        for (LayerReader& layer : readers) {
+            if (!drawLayer(layer, tMs)) continue;
+            std::memcpy(composite.data(), layer.pixels.data(), composite.size());
         }
-        const int64_t first = framesAt(seg.timelineStartMs, c.fps);
-        const int64_t last = framesAt(seg.timelineStartMs + seg.durationMs, c.fps);
-        const int64_t segEndMs = seg.sourceInMs + seg.durationMs;
-
-        if (seg.source.empty() || last <= first) {
-            for (int64_t i = first; i < last; ++i) {
-                if (cancel && cancel()) {
-                    cancelled = true;
-                    break;
-                }
-                fillBlack();
-                if (!encodeRgba(i, (i * 1000) / c.fps)) return fail("the encoder rejected a gap frame");
-            }
-        } else {
-            Input in;
-            std::string err;
-            if (!in.open(seg.source, false, &err)) return fail(err);
-            if (in.vIdx < 0) return fail("no video stream in " + seg.source);
-            rc = av_seek_frame(in.fmt, in.vIdx,
-                               av_rescale_q(seg.sourceInMs, AVRational{1, 1000}, in.vst->time_base),
-                               AVSEEK_FLAG_BACKWARD);
-            if (rc < 0) return fail("cannot seek " + seg.source + ": " + avError(rc));
-            avcodec_flush_buffers(in.vDec);
-
-            const int srcW = in.vst->codecpar->width;
-            const int srcH = in.vst->codecpar->height;
-            const AVPixelFormat srcFmt = in.vDec->pix_fmt != AV_PIX_FMT_NONE
-                                             ? in.vDec->pix_fmt
-                                             : AVPixelFormat(in.vst->codecpar->format);
-            SwsContext* toRgba = sws_getCachedContext(nullptr, srcW, srcH, srcFmt, W, H,
-                                                      AV_PIX_FMT_RGBA, SWS_BILINEAR, nullptr,
-                                                      nullptr, nullptr);
-            if (!toRgba) return fail("cannot create the pixel format converter for " + seg.source);
-
-            AVFrame* cur = av_frame_alloc();
-            AVFrame* next = av_frame_alloc();
-            if (!cur || !next) {
-                sws_freeContext(toRgba);
-                return fail("cannot allocate the decoder frames");
-            }
-            bool have = false;
-            bool flushed = false;
-            bool eof = false;
-            int64_t outIndex = first;
-
-            auto targetFor = [&](int64_t index) {
-                return seg.sourceInMs + ((index - first) * 1000) / c.fps;
-            };
-            auto emitCurrent = [&](bool haveFrame) -> bool {
-                if (haveFrame) {
-                    sws_scale(toRgba, cur->data, cur->linesize, 0, srcH, c.rgba->data,
-                              c.rgba->linesize);
-                } else {
-                    fillBlack();
-                }
-                return encodeRgba(outIndex, (outIndex * 1000) / c.fps);
-            };
-
-            while (!eof) {
-                if (cancel && cancel()) {
-                    cancelled = true;
-                    break;
-                }
-                const int got = avcodec_receive_frame(in.vDec, next);
-                if (got == AVERROR(EAGAIN)) {
-                    const int r = av_read_frame(in.fmt, c.pkt);
-                    if (r < 0) {
-                        if (!flushed) {
-                            avcodec_send_packet(in.vDec, nullptr);
-                            flushed = true;
-                            continue;
-                        }
-                        break;
-                    }
-                    if (c.pkt->stream_index != in.vIdx) {
-                        av_packet_unref(c.pkt);
-                        continue;
-                    }
-                    const int sent = avcodec_send_packet(in.vDec, c.pkt);
-                    av_packet_unref(c.pkt);
-                    if (sent < 0) break;
-                    continue;
-                }
-                if (got < 0) break;
-
-                int64_t pts = next->best_effort_timestamp;
-                if (pts == AV_NOPTS_VALUE) pts = next->pts;
-                const int64_t tMs =
-                    pts == AV_NOPTS_VALUE ? seg.sourceInMs
-                                          : av_rescale_q(pts, in.vst->time_base, AVRational{1, 1000});
-                if (tMs < seg.sourceInMs - 1) {
-                    av_frame_unref(next);
-                    continue;
-                }
-                // Every output frame that should still show the previous picture
-                // is written before this decoded frame takes over.
-                if (have) {
-                    while (outIndex < last && targetFor(outIndex) < tMs) {
-                        if (!emitCurrent(true)) {
-                            sws_freeContext(toRgba);
-                            av_frame_free(&cur);
-                            av_frame_free(&next);
-                            return fail("the encoder rejected a frame of " + seg.source);
-                        }
-                        ++outIndex;
-                    }
-                }
-                av_frame_unref(cur);
-                av_frame_move_ref(cur, next);
-                have = true;
-                if (tMs >= segEndMs) break;
-            }
-            // A source that ends early keeps its last picture on screen; one that
-            // never produced a frame shows black. Either way the frame count is
-            // the timeline's, not the file's.
-            while (!cancelled && outIndex < last) {
-                if (!emitCurrent(have)) {
-                    sws_freeContext(toRgba);
-                    av_frame_free(&cur);
-                    av_frame_free(&next);
-                    return fail("the encoder rejected a frame of " + seg.source);
-                }
-                ++outIndex;
-            }
-            sws_freeContext(toRgba);
-            av_frame_free(&cur);
-            av_frame_free(&next);
-        }
-
-        if (cancelled) break;
-        if (s.audio.empty() && !writeSegmentAudio(seg))
-            return fail("cannot encode the audio of the timeline");
-        cursor = std::max(cursor, seg.timelineStartMs + seg.durationMs);
+        for (int y = 0; y < H; ++y)
+            std::memcpy(c.rgba->data[0] + size_t(y) * c.rgba->linesize[0],
+                        composite.data() + size_t(y) * W * 4, size_t(W) * 4);
+        if (!encodeRgba(i, tMs)) return fail("the encoder rejected a frame");
     }
 
-    if (!cancelled && totalMs > cursor) {
-        if (!emitGapVideo(cursor, totalMs)) {
-            if (cancel && cancel()) {
-                cancelled = true;
-            } else {
-                return fail("the encoder rejected a gap frame");
-            }
+    // The audio path does not depend on the video layers. When the caller supplied
+    // a mix, it is built once over the whole timeline; otherwise each segment
+    // brings its own stream, which is what the first version of this path did.
+    if (!cancelled && s.audio.empty()) {
+        int64_t cursor = 0;
+        for (const TimelineSegment& seg : s.segments) {
+            if (seg.timelineStartMs > cursor &&
+                !pushSilence(samplesAt(seg.timelineStartMs) - samplesAt(cursor)))
+                return fail("cannot encode the silence of a gap");
+            if (!writeSegmentAudio(seg)) return fail("cannot encode the audio of the timeline");
+            cursor = std::max(cursor, seg.timelineStartMs + seg.durationMs);
         }
-        if (!cancelled && s.audio.empty() &&
-            !pushSilence(samplesAt(totalMs) - samplesAt(cursor)))
+        if (totalMs > cursor && !pushSilence(samplesAt(totalMs) - samplesAt(cursor)))
             return fail("cannot encode the silence at the end of the timeline");
     }
 

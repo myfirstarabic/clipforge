@@ -50,6 +50,10 @@ AUDIO_CLIPS = [
 ]
 TRACK_A_GAIN = 1.0
 
+# A second video track on top of the first: green from 5.0 s to 6.0 s, over the
+# blue clip. Where it has a picture it wins; where it ends, blue shows through.
+OVERLAY = {"name": "green", "track": 4, "start": 5000, "in": 0, "dur": 1000}
+
 CUES = [
     (1500, 3500, "cut across the gap"),
     (5000, 6000, "\u0645\u0631\u062d\u0628\u0627 \u0628\u0627\u0644\u0639\u0627\u0644\u0645"),
@@ -103,6 +107,8 @@ def write_project(path, clip_files, tone_files):
              "visible": True, "gain": TRACK_A_GAIN},
             {"id": 3, "kind": "audio", "name": "A2", "locked": False, "muted": False,
              "visible": True, "gain": 1.0},
+            {"id": 4, "kind": "video", "name": "V2", "locked": False, "muted": False,
+             "visible": True, "gain": 1.0},
         ],
         "clips": [],
         "marks": [],
@@ -123,6 +129,15 @@ def write_project(path, clip_files, tone_files):
             "source": clip_files[i],
             "name": clip["name"],
         })
+    project["clips"].append({
+        "id": 200,
+        "track": OVERLAY["track"],
+        "start": OVERLAY["start"],
+        "in": OVERLAY["in"],
+        "dur": OVERLAY["dur"],
+        "source": clip_files[1],
+        "name": "overlay",
+    })
     for i, clip in enumerate(AUDIO_CLIPS):
         project["clips"].append({
             "id": 100 + i,
@@ -311,7 +326,8 @@ def main():
         (2.2, BLACK, "gap after the first clip"),
         (3.0, GREEN, "green clip (starts 400 ms into its source)"),
         (4.6, BLACK, "gap after the second clip"),
-        (5.5, BLUE, "blue clip"),
+        (5.5, GREEN, "the overlay clip on the upper video track"),
+        (6.2, BLUE, "blue again after the overlay ends"),
     ]
     for seconds, expected, label in samples:
         actual = frame_rgb(args.ffmpeg, output, seconds)
