@@ -25,6 +25,20 @@ struct TimelineSegment {
     int64_t sourceInMs = 0;     // ignored when source is empty
 };
 
+// One clip that contributes audio to the mix. The caller fills these from every
+// visible track, so a video clip's own audio and an audio track's clip are the
+// same thing here: a voice with a gain, two fades and a place on the timeline.
+struct TimelineAudioClip {
+    std::string source;
+    int64_t timelineStartMs = 0;
+    int64_t durationMs = 0;
+    int64_t sourceInMs = 0;
+    double gain = 1.0;        // clip gain
+    double trackGain = 1.0;   // gain of the track the clip sits on
+    int64_t fadeInMs = 0;
+    int64_t fadeOutMs = 0;
+};
+
 struct TimelineExportSettings {
     std::string output;
     std::vector<TimelineSegment> segments;  // timeline order, non-overlapping
@@ -34,6 +48,10 @@ struct TimelineExportSettings {
     int fps = 0;                            // 0 = 25
     int videoBitrateKbps = 4000;
     int audioBitrateKbps = 128;
+    // Every clip that contributes audio. When this is empty the exporter falls
+    // back to the audio of each video segment, which is what the first version of
+    // the timeline path did.
+    std::vector<TimelineAudioClip> audio;
     std::string assText;                    // complete ASS document, empty = none
     std::string fontFile;
     std::string fontDir;

@@ -380,6 +380,201 @@ TimelineExportResult runExport(const TimelineExportSettings& s, Session& c,
         return true;
     };
 
+    // The gain a clip contributes at a timeline time: zero outside it, the clip's
+    // own gain in the middle, a linear ramp through each fade. Same rule as
+    // cf::clipGainAt() in the engine, applied to the exporter's own struct.
+    auto envelope = [](const TimelineAudioClip& ac, int64_t tMs) -> double {
+        if (tMs < ac.timelineStartMs || tMs >= ac.timelineStartMs + ac.durationMs) return 0.0;
+        double gain = ac.gain;
+        const int64_t into = tMs - ac.timelineStartMs;
+        const int64_t left = ac.timelineStartMs + ac.durationMs - tMs;
+        if (ac.fadeInMs > 0 && into < ac.fadeInMs) gain *= double(into) / double(ac.fadeInMs);
+        if (ac.fadeOutMs > 0 && left < ac.fadeOutMs) gain *= double(left) / double(ac.fadeOutMs);
+        return gain;
+    };
+
+    // Every clip that carries audio is decoded on its own and summed into one
+    // stereo stream, which is what makes several audio tracks and a video clip's
+    // own sound one mix instead of one stream at a time.
+    auto mixAllAudio = [&]() -> bool {
+        if (!c.aEnc) return true;
+        struct Voice {
+            TimelineAudioClip clip;
+            Input in;
+            SwrContext* swr = nullptr;
+            bool opened = false;
+            bool silent = false;   // opened, but the file has no audio stream
+            bool eof = false;
+            std::vector<float> pending;   // interleaved stereo, from pendingSample
+            int64_t pendingSample = 0;
+            int64_t firstSample = 0;
+            int64_t wanted = 0;
+            ~Voice() {
+                if (swr) swr_free(&swr);
+            }
+        };
+
+        std::deque<Voice> voices;
+        for (const TimelineAudioClip& ac : s.audio) {
+            if (ac.source.empty() || ac.durationMs <= 0) continue;
+            voices.emplace_back();
+            Voice& v = voices.back();
+            v.clip = ac;
+            v.firstSample = samplesAt(ac.timelineStartMs);
+            v.wanted = samplesAt(ac.timelineStartMs + ac.durationMs) - v.firstSample;
+            v.pendingSample = v.firstSample;
+        }
+        if (voices.empty()) return true;
+
+        auto openVoice = [&](Voice& v) -> bool {
+            if (v.opened) return !v.silent;
+            v.opened = true;
+            std::string err;
+            if (!v.in.open(v.clip.source, true, &err)) return false;
+            if (v.in.aIdx < 0 || !v.in.aDec) {
+                v.silent = true;
+                return false;
+            }
+            const int64_t seekTs =
+                av_rescale_q(v.clip.sourceInMs, AVRational{1, 1000}, v.in.ast->time_base);
+            if (av_seek_frame(v.in.fmt, v.in.aIdx, seekTs, AVSEEK_FLAG_BACKWARD) < 0) {
+                v.silent = true;
+                return false;
+            }
+            avcodec_flush_buffers(v.in.aDec);
+            const int rcSwr = swr_alloc_set_opts2(
+                &v.swr, &c.aEnc->ch_layout, AV_SAMPLE_FMT_FLT, kAudioRate, &v.in.aDec->ch_layout,
+                v.in.aDec->sample_fmt, v.in.aDec->sample_rate, 0, nullptr);
+            if (rcSwr < 0 || !v.swr || swr_init(v.swr) < 0) {
+                v.silent = true;
+                return false;
+            }
+            return true;
+        };
+
+        // Decode until the voice holds every sample it needs before `upto`.
+        auto fillVoice = [&](Voice& v, int64_t upto) -> void {
+            if (v.eof || v.silent) return;
+            AVFrame* decoded = av_frame_alloc();
+            if (!decoded) {
+                v.eof = true;
+                return;
+            }
+            bool flushed = false;
+            while (!v.eof) {
+                const int64_t have = v.pendingSample + int64_t(v.pending.size() / 2);
+                if (have >= upto) break;
+                const int got = avcodec_receive_frame(v.in.aDec, decoded);
+                if (got == AVERROR(EAGAIN)) {
+                    const int r = av_read_frame(v.in.fmt, c.pkt);
+                    if (r < 0) {
+                        if (!flushed) {
+                            avcodec_send_packet(v.in.aDec, nullptr);
+                            flushed = true;
+                            continue;
+                        }
+                        v.eof = true;
+                        break;
+                    }
+                    if (c.pkt->stream_index != v.in.aIdx) {
+                        av_packet_unref(c.pkt);
+                        continue;
+                    }
+                    const int sent = avcodec_send_packet(v.in.aDec, c.pkt);
+                    av_packet_unref(c.pkt);
+                    if (sent < 0) {
+                        v.eof = true;
+                        break;
+                    }
+                    continue;
+                }
+                if (got < 0) {
+                    v.eof = true;
+                    break;
+                }
+                int64_t pts = decoded->best_effort_timestamp;
+                if (pts == AV_NOPTS_VALUE) pts = decoded->pts;
+                const int64_t tMs =
+                    pts == AV_NOPTS_VALUE ? v.clip.sourceInMs
+                                          : av_rescale_q(pts, v.in.ast->time_base, AVRational{1, 1000});
+                const int converted = swr_get_out_samples(v.swr, decoded->nb_samples);
+                if (converted > 0) {
+                    std::vector<float> block(size_t(converted) * 2, 0.0f);
+                    uint8_t* out[1] = {reinterpret_cast<uint8_t*>(block.data())};
+                    const int produced = swr_convert(v.swr, out, converted,
+                                                     (const uint8_t**)decoded->data,
+                                                     decoded->nb_samples);
+                    if (produced > 0) {
+                        const int64_t at =
+                            v.firstSample + (tMs - v.clip.sourceInMs) * kAudioRate / 1000;
+                        const int64_t target = std::max(at, v.pendingSample);
+                        const int64_t skip = target - at;
+                        if (skip < produced) {
+                            const int64_t gap = target - (v.pendingSample + int64_t(v.pending.size() / 2));
+                            if (gap > 0) v.pending.resize(v.pending.size() + size_t(gap) * 2, 0.0f);
+                            v.pending.insert(v.pending.end(), block.begin() + skip * 2,
+                                             block.begin() + int64_t(produced) * 2);
+                        }
+                    }
+                }
+                av_frame_unref(decoded);
+                if (v.pendingSample + int64_t(v.pending.size() / 2) >= v.firstSample + v.wanted) {
+                    v.eof = true;
+                    break;
+                }
+            }
+            av_frame_free(&decoded);
+        };
+
+        const int64_t totalSamples = samplesAt(totalMs);
+        const int blockSize = frameSize;
+        std::vector<float> mix(size_t(blockSize) * 2, 0.0f);
+        for (int64_t b0 = 0; b0 < totalSamples; b0 += blockSize) {
+            if (cancel && cancel()) return false;
+            const int64_t b1 = std::min(b0 + blockSize, totalSamples);
+            const int count = int(b1 - b0);
+            std::fill(mix.begin(), mix.end(), 0.0f);
+            for (Voice& v : voices) {
+                const int64_t vEnd = v.firstSample + v.wanted;
+                if (b1 <= v.firstSample || b0 >= vEnd) continue;
+                if (!openVoice(v) || v.silent) continue;
+                fillVoice(v, std::min(b1, vEnd));
+                const int64_t from = std::max(b0, v.firstSample);
+                const int64_t to = std::min(b1, vEnd);
+                for (int64_t sample = from; sample < to; ++sample) {
+                    const int64_t offset = sample - v.pendingSample;
+                    if (offset < 0 || offset * 2 + 1 >= int64_t(v.pending.size())) continue;
+                    const int64_t tMs = sample * 1000 / kAudioRate;
+                    const double gain = envelope(v.clip, tMs) * v.clip.trackGain;
+                    if (gain == 0.0) continue;
+                    float& left = mix[size_t(sample - b0) * 2];
+                    float& right = mix[size_t(sample - b0) * 2 + 1];
+                    left += float(v.pending[size_t(offset) * 2] * gain);
+                    right += float(v.pending[size_t(offset) * 2 + 1] * gain);
+                }
+            }
+            // Two loud clips can add up past full scale; the encoder gets a
+            // clipped signal rather than a broken one.
+            uint8_t** planes = nullptr;
+            if (av_samples_alloc_array_and_samples(&planes, nullptr, 2, count, AV_SAMPLE_FMT_FLTP, 0) < 0)
+                return false;
+            float* left = reinterpret_cast<float*>(planes[0]);
+            float* right = reinterpret_cast<float*>(planes[1]);
+            for (int i = 0; i < count; ++i) {
+                float l = mix[size_t(i) * 2];
+                float r = mix[size_t(i) * 2 + 1];
+                left[i] = l > 1.0f ? 1.0f : (l < -1.0f ? -1.0f : l);
+                right[i] = r > 1.0f ? 1.0f : (r < -1.0f ? -1.0f : r);
+            }
+            const int wrote = av_audio_fifo_write(c.fifo, reinterpret_cast<void**>(planes), count);
+            av_freep(&planes[0]);
+            av_freep(&planes);
+            if (wrote < count) return false;
+            if (!drainAudio(false)) return false;
+        }
+        return true;
+    };
+
     auto writeSegmentAudio = [&](const TimelineSegment& seg) -> bool {
         if (!c.aEnc) return true;
         const int64_t wanted = samplesAt(seg.timelineStartMs + seg.durationMs) -
@@ -509,7 +704,8 @@ TimelineExportResult runExport(const TimelineExportSettings& s, Session& c,
                 }
                 return fail("the encoder rejected a gap frame");
             }
-            if (!pushSilence(samplesAt(seg.timelineStartMs) - samplesAt(cursor)))
+            if (s.audio.empty() &&
+                !pushSilence(samplesAt(seg.timelineStartMs) - samplesAt(cursor)))
                 return fail("cannot encode the silence of a gap");
             cursor = seg.timelineStartMs;
         }
@@ -643,7 +839,8 @@ TimelineExportResult runExport(const TimelineExportSettings& s, Session& c,
         }
 
         if (cancelled) break;
-        if (!writeSegmentAudio(seg)) return fail("cannot encode the audio of the timeline");
+        if (s.audio.empty() && !writeSegmentAudio(seg))
+            return fail("cannot encode the audio of the timeline");
         cursor = std::max(cursor, seg.timelineStartMs + seg.durationMs);
     }
 
@@ -655,8 +852,24 @@ TimelineExportResult runExport(const TimelineExportSettings& s, Session& c,
                 return fail("the encoder rejected a gap frame");
             }
         }
-        if (!cancelled && !pushSilence(samplesAt(totalMs) - samplesAt(cursor)))
+        if (!cancelled && s.audio.empty() &&
+            !pushSilence(samplesAt(totalMs) - samplesAt(cursor)))
             return fail("cannot encode the silence at the end of the timeline");
+    }
+
+    if (cancelled) {
+        res.status = TimelineExportStatus::Cancelled;
+        return res;
+    }
+
+    if (!cancelled && !s.audio.empty()) {
+        if (!mixAllAudio()) {
+            if (cancel && cancel()) {
+                cancelled = true;
+            } else {
+                return fail("cannot mix the audio of the timeline");
+            }
+        }
     }
 
     if (cancelled) {

@@ -180,6 +180,27 @@ int doTimeline(int argc, char** argv) {
               });
     settings.totalMs = total;
 
+    // Every visible track contributes audio: a video clip's own sound and an
+    // audio track's clip are the same thing to the mixer.
+    for (const cf::Clip& clip : project.timeline.clips()) {
+        const cf::Track* owner = nullptr;
+        for (const cf::Track& t : project.timeline.tracks())
+            if (t.id == clip.track) owner = &t;
+        if (!owner || !owner->visible || owner->muted) continue;
+        cf::TimelineAudioClip voice;
+        voice.source = project.resolve(clip.source);
+        voice.timelineStartMs = clip.start;
+        voice.durationMs = clip.dur;
+        voice.sourceInMs = clip.in;
+        voice.gain = clip.gain;
+        voice.trackGain = owner->gain;
+        voice.fadeInMs = clip.fadeInMs;
+        voice.fadeOutMs = clip.fadeOutMs;
+        settings.audio.push_back(voice);
+    }
+    std::printf("audio: %d clip(s) mixed, %s\n", int(settings.audio.size()),
+                settings.audio.empty() ? "nothing to mix" : "one stereo stream");
+
     // The plan is printed before the work starts: if the output is wrong, the
     // first question is always what the exporter thought the timeline was.
     std::printf("track: %s (%d clips, %lld ms)\n", videoTrack->name.c_str(),

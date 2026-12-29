@@ -16,7 +16,9 @@ exporter, and then checks the file it produced:
 Every check reads the exported file, never the exporter's own report.
 """
 import argparse
+import array
 import json
+import math
 import os
 import subprocess
 import sys
@@ -36,6 +38,18 @@ CLIPS = [
     {"name": "blue", "start": 4900, "in": 0, "dur": 1500, "colour": BLUE},
 ]
 TOTAL_MS = 6400
+# Audio: two tones on two tracks, one of them quieter and faded out, so the mix
+# can be measured rather than assumed.
+TONE_A_HZ = 440
+TONE_B_HZ = 880
+AUDIO_CLIPS = [
+    {"name": "tone_a", "track": 2, "start": 0, "in": 0, "dur": 3000, "gain": 1.0,
+     "fadeIn": 0, "fadeOut": 500, "tone": TONE_A_HZ},
+    {"name": "tone_b", "track": 3, "start": 1000, "in": 0, "dur": 2000, "gain": 0.5,
+     "fadeIn": 0, "fadeOut": 0, "tone": TONE_B_HZ},
+]
+TRACK_A_GAIN = 1.0
+
 CUES = [
     (1500, 3500, "cut across the gap"),
     (5000, 6000, "\u0645\u0631\u062d\u0628\u0627 \u0628\u0627\u0644\u0639\u0627\u0644\u0645"),
@@ -67,7 +81,12 @@ def make_clip(ffmpeg, path, colour, seconds, tone):
          "-c:v", "mpeg4", "-q:v", "3", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", path])
 
 
-def write_project(path, clip_files):
+def make_tone(ffmpeg, path, hz, seconds):
+    run([ffmpeg, "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=%d:duration=%s" % (hz, seconds),
+         "-c:a", "aac", "-b:a", "128k", path])
+
+
+def write_project(path, clip_files, tone_files):
     project = {
         "format": "clipforge-project",
         "version": 2,
@@ -76,8 +95,14 @@ def write_project(path, clip_files):
         "name": "Timeline export test",
         "mediaRoot": "media",
         "playhead": 0,
-        "tracks": [{"id": 1, "kind": "video", "name": "V1", "locked": False, "muted": False,
-                    "visible": True}],
+        "tracks": [
+            {"id": 1, "kind": "video", "name": "V1", "locked": False, "muted": False,
+             "visible": True, "gain": 1.0},
+            {"id": 2, "kind": "audio", "name": "A1", "locked": False, "muted": False,
+             "visible": True, "gain": TRACK_A_GAIN},
+            {"id": 3, "kind": "audio", "name": "A2", "locked": False, "muted": False,
+             "visible": True, "gain": 1.0},
+        ],
         "clips": [],
         "marks": [],
         "subtitles": {
@@ -96,6 +121,19 @@ def write_project(path, clip_files):
             "dur": clip["dur"],
             "source": clip_files[i],
             "name": clip["name"],
+        })
+    for i, clip in enumerate(AUDIO_CLIPS):
+        project["clips"].append({
+            "id": 100 + i,
+            "track": clip["track"],
+            "start": clip["start"],
+            "in": clip["in"],
+            "dur": clip["dur"],
+            "source": tone_files[i],
+            "name": clip["name"],
+            "gain": clip["gain"],
+            "fadeIn": clip["fadeIn"],
+            "fadeOut": clip["fadeOut"],
         })
     for i, (start, end, text) in enumerate(CUES):
         project["subtitles"]["cues"].append({
@@ -161,6 +199,36 @@ def band_peak(ffmpeg, path, seconds):
     return peak
 
 
+def decode_pcm(ffmpeg, path, rate=48000):
+    """Mono float samples of the exported file, so the mix can be measured."""
+    proc = subprocess.run([ffmpeg, "-v", "error", "-i", path, "-ac", "1", "-ar", str(rate),
+                           "-f", "f32le", "-"], capture_output=True)
+    data = proc.stdout
+    if len(data) < 4:
+        raise RuntimeError("no audio in %s" % path)
+    samples = array.array("f")
+    samples.frombytes(data[: len(data) // 4 * 4])
+    return samples, rate
+
+
+def tone_amplitude(samples, rate, hz, start_s, dur_s):
+    """Amplitude of one frequency in one window, by the Goertzel algorithm."""
+    first = int(start_s * rate)
+    count = int(dur_s * rate)
+    if first + count > len(samples):
+        count = max(0, len(samples) - first)
+    if count <= 0:
+        return 0.0
+    omega = 2.0 * math.pi * hz / rate
+    coeff = 2.0 * math.cos(omega)
+    s1 = s2 = 0.0
+    for i in range(count):
+        s0 = samples[first + i] + coeff * s1 - s2
+        s2, s1 = s1, s0
+    power = s1 * s1 + s2 * s2 - coeff * s1 * s2
+    return 2.0 * math.sqrt(max(power, 0.0)) / count
+
+
 def near(actual, expected, tolerance):
     return all(abs(a - e) <= tolerance for a, e in zip(actual, expected))
 
@@ -184,8 +252,14 @@ def main():
         # folder and this test writes the project beside the clips, not around them.
         clip_files.append(os.path.abspath(path))
 
+    tone_files = []
+    for clip in AUDIO_CLIPS:
+        path = os.path.join(args.workdir, "%s.m4a" % clip["name"])
+        make_tone(args.ffmpeg, path, clip["tone"], "4")
+        tone_files.append(os.path.abspath(path))
+
     project = os.path.join(args.workdir, "project.cfs")
-    write_project(project, clip_files)
+    write_project(project, clip_files, tone_files)
 
     output = os.path.join(args.workdir, "timeline.mp4")
     if os.path.exists(output):
@@ -265,6 +339,31 @@ def main():
     for seconds, label in ((1.8, "before the first cut"), (2.6, "over the gap"), (5.5, "after the second gap")):
         peak = band_peak(args.ffmpeg, output, seconds)
         check(peak >= 150.0, "subtitle band at %.2f s (%s) peaks at %.0f" % (seconds, label, peak))
+
+    # ---- the mix ---------------------------------------------------------
+    # Tone A is on its own until 1 s, tone B joins at 1 s at half the gain, and
+    # tone A fades out over the last 500 ms of its clip. Measuring each frequency
+    # in a window says whether the gains, the fade and the mixing are real.
+    pcm, rate = decode_pcm(args.ffmpeg, output)
+    a_alone = tone_amplitude(pcm, rate, TONE_A_HZ, 0.2, 0.6)
+    b_early = tone_amplitude(pcm, rate, TONE_B_HZ, 0.2, 0.6)
+    check(0.85 <= a_alone <= 1.15, "tone A alone measures %.2f, expected about 1.0" % a_alone)
+    check(b_early <= 0.06, "tone B is silent before its clip: %.3f" % b_early)
+
+    a_mixed = tone_amplitude(pcm, rate, TONE_A_HZ, 1.2, 0.6)
+    b_mixed = tone_amplitude(pcm, rate, TONE_B_HZ, 1.2, 0.6)
+    check(0.85 <= a_mixed <= 1.15, "tone A still full while mixed: %.2f" % a_mixed)
+    check(0.40 <= b_mixed <= 0.60, "tone B at half gain: %.2f (expected about 0.5)" % b_mixed)
+
+    a_before_fade = tone_amplitude(pcm, rate, TONE_A_HZ, 2.0, 0.4)
+    a_in_fade = tone_amplitude(pcm, rate, TONE_A_HZ, 2.85, 0.1)
+    check(a_before_fade >= 0.85, "tone A before its fade: %.2f" % a_before_fade)
+    check(0.02 <= a_in_fade <= 0.35,
+          "tone A inside its fade: %.2f (expected well under the unfaded level)" % a_in_fade)
+
+    after = max(tone_amplitude(pcm, rate, TONE_A_HZ, 3.2, 0.6),
+                tone_amplitude(pcm, rate, TONE_B_HZ, 3.2, 0.6))
+    check(after <= 0.06, "silence after both audio clips end: %.3f" % after)
 
     if failures:
         print("\n%d check(s) failed" % len(failures))
