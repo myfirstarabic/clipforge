@@ -9,8 +9,8 @@ Workflow: `.github/workflows/ci.yml`
 
 ## Current state
 
-Last recorded run: [run 52613950222](https://github.com/myfirstarabic/clipforge/actions/runs/52613950222)
-on commit `2a151f9`, 2026-12-29. All four jobs pass.
+Last recorded run: [run 52618137813](https://github.com/myfirstarabic/clipforge/actions/runs/52618137813)
+on commit `ccbe1c6`, 2026-12-29. All four jobs pass.
 
 | Job | Result | What it proves |
 | --- | --- | --- |
@@ -58,6 +58,19 @@ ok:   2.360 s (the frame before the cut at 2400 ms) is gap: got rgb(0,0,0)
 ok:   2.420 s (the frame after the cut at 2400 ms) is green: got rgb(0,253,0)
 ok:   subtitle band at 1.80 s (before the first cut) peaks at 255
 ok:   subtitle band at 2.60 s (over the gap) peaks at 255
+```
+
+Both jobs, the audio mix (two tones on two tracks, one at half gain, one fading
+out, measured out of the exported file):
+
+```
+audio: 5 clip(s) mixed, one stereo stream
+ok:   tone A alone is 0.12, the source is 0.12 (gain 1.0)
+ok:   tone B is silent before its clip: 0.000
+ok:   tone A is still at full gain while mixed: 0.12
+ok:   tone B is 0.06, half of its source's 0.12 (clip gain 0.5)
+ok:   tone A inside its fade is 0.03, well under the unfaded level
+ok:   silence after both audio clips end: 0.000
 ```
 
 `tools/timeline_selftest.py` writes that project, runs the exporter and reads the
@@ -252,6 +265,15 @@ drop any other `av*`/`sw*` library, and let the staged export prove nothing it
 needed was dropped. It passed, so libass does not use FFmpeg. 1379 files, 286.7
 MiB.
 
+**The audio test found two things that would have shipped silently.** The first
+was real: libswresample up-mixes mono to stereo at -3 dB per channel, so every mono
+clip in a mix came out quieter than the timeline said (`6818e6a` converts at the
+source's channel count and duplicates mono in the mixer). The second was in the
+test: ffmpeg's stereo-to-mono down-mix is energy preserving, so averaging the two
+identical channels of the export added a 1.41 factor and made a correct unity gain
+look 1.5 times too loud (`ad08aa1` reads the export as stereo and measures one
+channel). Both are the kind of error that only a measurement catches.
+
 **The timeline test found two real bugs in the exporter on its first run.**
 The exporter emitted frames only for the segments it was handed, so the space
 between two clips produced no frames and no silence, and every later cut moved
@@ -291,8 +313,8 @@ publishes it as a release asset.
 - **One video track per export.** The exporter takes the first visible video
   track: several clips in order and the gaps between them are built and proven,
   but compositing two tracks that are both visible is not.
-- **No audio mixing.** Each clip contributes its own audio stream; there is no
-  gain, no fades and no mixing of several clips at the same time.
+- **No audio beyond gain and fades.** Clips and tracks have a gain and two fades
+  and are mixed; there is no compressor, no EQ, no per-clip pan.
 - **MediaCodec is wired, never executed.** The Android FFmpeg carries
   `h264_mediacodec`, the export asks for it first, and CI proves the encoder is
   inside the APK's libavcodec. No Android binary has run, so whether a device
