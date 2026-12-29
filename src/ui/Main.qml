@@ -364,7 +364,15 @@ ApplicationWindow {
             Layout.fillWidth: true
             spacing: 4
             Button { text: "استيراد ترجمة"; onClicked: srtIn.open() }
-            Button { text: "تصدير ترجمة"; onClicked: srtOut.open() }
+            Button {
+                text: "تصدير ترجمة"
+                // Android has no usable save dialog here; the file goes to
+                // Documents/ClipForge and the message says where.
+                onClicked: {
+                    if (Qt.platform.os === "android") app.exportSubtitles("")
+                    else srtOut.open()
+                }
+            }
             Button { text: "-0.5s"; onClicked: app.shiftSubtitles(-500) }
             Button { text: "+0.5s"; onClicked: app.shiftSubtitles(500) }
             Button { text: "تقسيم الترجمة"; onClicked: app.splitSubtitlesAtPlayhead() }
@@ -376,7 +384,13 @@ ApplicationWindow {
         Flow {
             Layout.fillWidth: true
             spacing: 4
-            Button { text: "حفظ المشروع"; onClicked: projectOut.open() }
+            Button {
+                text: "حفظ المشروع"
+                onClicked: {
+                    if (Qt.platform.os === "android") app.saveProject("")
+                    else projectOut.open()
+                }
+            }
             Button { text: "فتح مشروع"; onClicked: projectIn.open() }
             Button {
                 text: "ربط الملفات الناقصة"

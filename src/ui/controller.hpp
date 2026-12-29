@@ -199,7 +199,7 @@ public:
         Q_UNUSED(url);
         displayName = QString("ClipForge-%1.mp4")
                           .arg(QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss"));
-        path = cf::exportWorkingPath(displayName);
+        path = cf::appScratchPath(displayName);
         if (path.isEmpty()) {
             setExportMessage("تعذّر تجهيز مجلد التصدير");
             return;
@@ -462,7 +462,21 @@ public:
         done(QString("تم استيراد %1 ترجمة").arg(qulonglong(project_.subtitles.size())));
     }
     Q_INVOKABLE void exportSubtitles(const QUrl& url) {
-        const QString path = url.isLocalFile() ? url.toLocalFile() : url.toString();
+        // Android's save dialog answers with a content:// URI, so there is no dialog
+        // there: the file is written inside the app and copied to Documents/ClipForge,
+        // and the message says where it went. Elsewhere the dialog decides.
+        QString path;
+        QString displayName;
+#ifdef Q_OS_ANDROID
+        Q_UNUSED(url);
+        displayName = QString("ClipForge-%1.srt")
+                          .arg(QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss"));
+        path = cf::appScratchPath(displayName);
+        if (path.isEmpty()) return fail("تعذّر تجهيز مجلد التصدير");
+#else
+        path = url.isLocalFile() ? url.toLocalFile() : url.toString();
+        displayName = QFileInfo(path).fileName();
+#endif
         const bool ass = path.endsWith(".ass", Qt::CaseInsensitive) ||
                          path.endsWith(".ssa", Qt::CaseInsensitive);
         const std::string text = project_.subtitles.textAs(
@@ -470,7 +484,14 @@ public:
         std::string err;
         if (!cf::writeFileAtomic(path.toStdString(), text, &err))
             return fail(QString::fromStdString(err));
+#ifdef Q_OS_ANDROID
+        const QString where = cf::publishDocument(path, displayName, "application/x-subrip");
+        return done(where.isEmpty()
+                        ? QString("تم التصدير، لكن تعذّر نسخه إلى Documents/ClipForge")
+                        : QString("تم التصدير\nالملف في: %1").arg(where));
+#else
         done("تم التصدير");
+#endif
     }
     Q_INVOKABLE void shiftSubtitles(qint64 ms) {
         done(project_.subtitles.shift(qint64(ms)) ? "تمت إزاحة الترجمة" : "لم تتغير الترجمة");
@@ -502,14 +523,41 @@ public:
 
     // ---- project ----------------------------------------------------------
     Q_INVOKABLE void saveProject(const QUrl& url) {
-        const QString path = url.isLocalFile() ? url.toLocalFile() : url.toString();
+        // Same reason as the export: on Android the dialog gives a content:// URI, so
+        // the copy is written inside the app and then published to Documents/ClipForge.
+        QString path;
+        QString displayName;
+#ifdef Q_OS_ANDROID
+        Q_UNUSED(url);
+        displayName = QString("ClipForge-%1.cfs")
+                          .arg(QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss"));
+        path = cf::appScratchPath(displayName);
+        if (path.isEmpty()) return fail("تعذّر تجهيز مجلد الحفظ");
+#else
+        path = url.isLocalFile() ? url.toLocalFile() : url.toString();
+        displayName = QFileInfo(path).fileName();
+#endif
         std::string err;
         if (!project_.save(path.toStdString(), &err))
             return fail(QString::fromStdString(err));
+#ifdef Q_OS_ANDROID
+        const QString where = cf::publishDocument(path, displayName, "application/octet-stream");
+        return done(where.isEmpty()
+                        ? QString("تم الحفظ، لكن تعذّر نسخه إلى Documents/ClipForge")
+                        : QString("تم الحفظ\nالملف في: %1").arg(where));
+#else
         done("تم الحفظ");
+#endif
     }
     Q_INVOKABLE void openProject(const QUrl& url) {
+#ifdef Q_OS_ANDROID
+        // The picked file arrives as a content:// URI; the engine reads paths, so it
+        // is copied into the app first.
+        const QString path = cf::copyPickedFile(url, "opened.cfs");
+        if (path.isEmpty()) return fail("تعذّر قراءة الملف المختار");
+#else
         const QString path = url.isLocalFile() ? url.toLocalFile() : url.toString();
+#endif
         std::string err;
         if (!project_.load(path.toStdString(), &err))
             return fail(QString::fromStdString(err));

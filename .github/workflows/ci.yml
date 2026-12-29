@@ -424,6 +424,14 @@ jobs:
               exit 1
             fi
           done
+          # The class name alone would still match a class with no methods in it.
+          for method in publish publishDocument copyPickedFile ; do
+            if ! unzip -p "$apk" classes.dex | strings | grep -qx "$method"; then
+              echo "::error::MediaPublisher::$method is not in the dex"
+              exit 1
+            fi
+            echo "method in dex: $method"
+          done
           echo "the service is declared, typed dataSync, and both classes are inside the APK"
 
       # androiddeployqt produces an *unsigned* release APK, which cannot be

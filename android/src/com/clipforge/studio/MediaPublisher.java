@@ -53,6 +53,91 @@ public final class MediaPublisher {
         }
     }
 
+    /**
+     * Copies a finished text file - subtitles, a project copy - into Documents/ClipForge,
+     * where the phone's file manager shows it.
+     *
+     * @return the location a person can look for, or an empty string on failure.
+     */
+    public static String publishDocument(Context context, String sourcePath, String displayName,
+                                         String mimeType) {
+        File source = new File(sourcePath);
+        if (!source.isFile() || source.length() == 0) {
+            return "";
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ContentResolver resolver = context.getContentResolver();
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Downloads.DISPLAY_NAME, displayName);
+                values.put(MediaStore.Downloads.MIME_TYPE, mimeType);
+                values.put(MediaStore.Downloads.RELATIVE_PATH,
+                        Environment.DIRECTORY_DOCUMENTS + "/" + FOLDER);
+                values.put(MediaStore.Downloads.IS_PENDING, 1);
+                Uri item = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (item == null) {
+                    return "";
+                }
+                try (InputStream in = new FileInputStream(source);
+                     OutputStream out = resolver.openOutputStream(item)) {
+                    if (out == null) {
+                        resolver.delete(item, null, null);
+                        return "";
+                    }
+                    copy(in, out);
+                } catch (Exception e) {
+                    resolver.delete(item, null, null);
+                    return "";
+                }
+                ContentValues done = new ContentValues();
+                done.put(MediaStore.Downloads.IS_PENDING, 0);
+                resolver.update(item, done, null, null);
+                return Environment.DIRECTORY_DOCUMENTS + "/" + FOLDER + "/" + displayName;
+            }
+            return publishDocumentToPublicFolder(source, displayName);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static String publishDocumentToPublicFolder(File source, String displayName)
+            throws Exception {
+        File folder = new File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), FOLDER);
+        if (!folder.isDirectory() && !folder.mkdirs()) {
+            return "";
+        }
+        File target = new File(folder, displayName);
+        try (InputStream in = new FileInputStream(source);
+             OutputStream out = new FileOutputStream(target)) {
+            copy(in, out);
+        }
+        return Environment.DIRECTORY_DOCUMENTS + "/" + FOLDER + "/" + displayName;
+    }
+
+    /**
+     * Copies a file the user picked in the system dialog - which arrives as a
+     * content:// URI, not a path - into the app's own folder so it can be read.
+     *
+     * @return the local path, or an empty string on failure.
+     */
+    public static String copyPickedFile(Context context, String uriString, String destinationPath) {
+        try {
+            ContentResolver resolver = context.getContentResolver();
+            try (InputStream in = resolver.openInputStream(Uri.parse(uriString));
+                 OutputStream out = new FileOutputStream(destinationPath)) {
+                if (in == null) {
+                    return "";
+                }
+                copy(in, out);
+            }
+            return destinationPath;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     private static String publishWithMediaStore(Context context, File source, String displayName)
             throws Exception {
         ContentResolver resolver = context.getContentResolver();

@@ -404,7 +404,10 @@ export possible, which was the point of keeping it free of media code.
   Android 6 to 9, which needs `WRITE_EXTERNAL_STORAGE` (declared with
   `maxSdkVersion="28"`) plus a media scan. The completion message names the
   location, and a failed copy is reported as a failed copy, not as a failed
-  export. Desktop is untouched: there the dialog's path is the path.
+  export. The subtitle export and a project copy take the same route into
+  `Documents/ClipForge`, and opening a project copies the picked `content://` URI
+  into the app before the engine reads it, since the engine reads paths. Desktop
+  is untouched: there the dialog's path is the path.
 - **What the service cannot do.** Swiping the task away destroys the activity, Qt
   ends the application, and a service in the same process ends with it. Surviving
   that needs the export in a separate process, which is not built. Nor is any of
