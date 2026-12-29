@@ -200,9 +200,12 @@ def band_peak(ffmpeg, path, seconds):
     return peak
 
 
-def decode_pcm(ffmpeg, path, rate=48000):
-    """Mono float samples of the exported file, so the mix can be measured."""
-    proc = subprocess.run([ffmpeg, "-v", "error", "-i", path, "-ac", "1", "-ar", str(rate),
+def decode_pcm(ffmpeg, path, channels=1, rate=48000):
+    """Float samples of a file. The channel count is fixed on purpose: ffmpeg's
+    stereo-to-mono down-mix is energy preserving (0.707 per channel), which would
+    put a 1.41 factor into every measurement of the export and hide a real gain
+    error. The export is read as stereo and only its left channel is measured."""
+    proc = subprocess.run([ffmpeg, "-v", "error", "-i", path, "-ac", str(channels), "-ar", str(rate),
                            "-f", "f32le", "-"], capture_output=True)
     data = proc.stdout
     if len(data) < 4:
@@ -212,19 +215,20 @@ def decode_pcm(ffmpeg, path, rate=48000):
     return samples, rate
 
 
-def tone_amplitude(samples, rate, hz, start_s, dur_s):
-    """Amplitude of one frequency in one window, by the Goertzel algorithm."""
-    first = int(start_s * rate)
+def tone_amplitude(samples, rate, hz, start_s, dur_s, stride=1):
+    """Amplitude of one frequency in one window, by the Goertzel algorithm.
+    `stride` is the channel count of the buffer; only channel 0 is measured."""
+    first = int(start_s * rate) * stride
     count = int(dur_s * rate)
-    if first + count > len(samples):
-        count = max(0, len(samples) - first)
+    if first + count * stride > len(samples):
+        count = max(0, (len(samples) - first) // stride)
     if count <= 0:
         return 0.0
     omega = 2.0 * math.pi * hz / rate
     coeff = 2.0 * math.cos(omega)
     s1 = s2 = 0.0
     for i in range(count):
-        s0 = samples[first + i] + coeff * s1 - s2
+        s0 = samples[first + i * stride] + coeff * s1 - s2
         s2, s1 = s1, s0
     power = s1 * s1 + s2 * s2 - coeff * s1 * s2
     return 2.0 * math.sqrt(max(power, 0.0)) / count
@@ -348,7 +352,7 @@ def main():
     # The reference is the source tone itself, measured the same way: that takes
     # the codec and the down-mix out of the comparison, so what is left is the
     # gain the timeline asked for.
-    pcm, rate = decode_pcm(args.ffmpeg, output)
+    pcm, rate = decode_pcm(args.ffmpeg, output, channels=2)
     ref_a, ref_rate = decode_pcm(args.ffmpeg, tone_files[0])
     ref_b, _ = decode_pcm(args.ffmpeg, tone_files[1])
     ref_a_amp = tone_amplitude(ref_a, ref_rate, TONE_A_HZ, 0.2, 0.6)
@@ -356,28 +360,28 @@ def main():
     check(ref_a_amp > 0.2 and ref_b_amp > 0.2,
           "the source tones measure %.2f and %.2f" % (ref_a_amp, ref_b_amp))
 
-    a_alone = tone_amplitude(pcm, rate, TONE_A_HZ, 0.2, 0.6)
-    b_early = tone_amplitude(pcm, rate, TONE_B_HZ, 0.2, 0.6)
+    a_alone = tone_amplitude(pcm, rate, TONE_A_HZ, 0.2, 0.6, 2)
+    b_early = tone_amplitude(pcm, rate, TONE_B_HZ, 0.2, 0.6, 2)
     check(abs(a_alone - ref_a_amp) <= 0.15 * ref_a_amp + 0.02,
           "tone A alone is %.2f, the source is %.2f (gain 1.0)" % (a_alone, ref_a_amp))
     check(b_early <= 0.06, "tone B is silent before its clip: %.3f" % b_early)
 
-    a_mixed = tone_amplitude(pcm, rate, TONE_A_HZ, 1.2, 0.6)
-    b_mixed = tone_amplitude(pcm, rate, TONE_B_HZ, 1.2, 0.6)
+    a_mixed = tone_amplitude(pcm, rate, TONE_A_HZ, 1.2, 0.6, 2)
+    b_mixed = tone_amplitude(pcm, rate, TONE_B_HZ, 1.2, 0.6, 2)
     check(abs(a_mixed - ref_a_amp) <= 0.15 * ref_a_amp + 0.02,
           "tone A is still at full gain while mixed: %.2f" % a_mixed)
     check(abs(b_mixed - 0.5 * ref_b_amp) <= 0.15 * ref_b_amp + 0.02,
           "tone B is %.2f, half of its source's %.2f (clip gain 0.5)" % (b_mixed, ref_b_amp))
 
-    a_before_fade = tone_amplitude(pcm, rate, TONE_A_HZ, 2.0, 0.4)
-    a_in_fade = tone_amplitude(pcm, rate, TONE_A_HZ, 2.85, 0.1)
+    a_before_fade = tone_amplitude(pcm, rate, TONE_A_HZ, 2.0, 0.4, 2)
+    a_in_fade = tone_amplitude(pcm, rate, TONE_A_HZ, 2.85, 0.1, 2)
     check(a_before_fade >= 0.85 * ref_a_amp,
           "tone A before its fade is %.2f" % a_before_fade)
     check(a_in_fade <= 0.4 * ref_a_amp,
           "tone A inside its fade is %.2f, well under the unfaded level" % a_in_fade)
 
-    after = max(tone_amplitude(pcm, rate, TONE_A_HZ, 3.2, 0.6),
-                tone_amplitude(pcm, rate, TONE_B_HZ, 3.2, 0.6))
+    after = max(tone_amplitude(pcm, rate, TONE_A_HZ, 3.2, 0.6, 2),
+                tone_amplitude(pcm, rate, TONE_B_HZ, 3.2, 0.6, 2))
     check(after <= 0.06, "silence after both audio clips end: %.3f" % after)
 
     if failures:
