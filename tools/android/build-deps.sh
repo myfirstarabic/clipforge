@@ -9,6 +9,11 @@
 #   libass    (ISC)      subtitle rendering
 #   ffmpeg    (LGPL)     demux, decode, scale, resample, encode, mux
 #
+# FFmpeg is built shared: its aarch64 assembly is written for position
+# independent code and cannot be linked into a static archive here, and shared
+# libraries keep the NEON paths that a phone needs for decode speed. The .so
+# files are packaged into the APK by CMake (QT_ANDROID_EXTRA_LIBS).
+#
 # Usage: build-deps.sh <install-prefix> [api-level]
 # Requires ANDROID_NDK_ROOT, curl, make, autoconf-free release tarballs.
 set -euo pipefail
@@ -142,7 +147,7 @@ fetch "https://ffmpeg.org/releases/ffmpeg-${FFMPEG}.tar.xz" "ffmpeg-${FFMPEG}"
     --enable-encoder=libopenh264,aac \
     --enable-protocol=file \
     --extra-libs="-lc++_static -lc++abi" \
-    --enable-static --disable-shared --enable-pic \
+    --enable-shared --disable-static --enable-pic \
     || { echo "--- ffmpeg configure failed, last 80 lines of ffbuild/config.log:"; \
          tail -80 ffbuild/config.log; exit 1; }
     make -j"$(nproc)" && make install )

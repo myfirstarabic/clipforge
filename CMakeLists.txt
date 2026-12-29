@@ -82,11 +82,11 @@ if(CLIPFORGE_WITH_MEDIA AND ANDROID AND CLIPFORGE_ANDROID_DEPS)
     ${_deps}/lib/libharfbuzz.a
     ${_deps}/lib/libfreetype.a
     ${_deps}/lib/libfribidi.a
-    ${_deps}/lib/libavformat.a
-    ${_deps}/lib/libavcodec.a
-    ${_deps}/lib/libswscale.a
-    ${_deps}/lib/libswresample.a
-    ${_deps}/lib/libavutil.a
+    ${_deps}/lib/libavformat.so
+    ${_deps}/lib/libavcodec.so
+    ${_deps}/lib/libswscale.so
+    ${_deps}/lib/libswresample.so
+    ${_deps}/lib/libavutil.so
     ${_deps}/lib/libopenh264.a
     log)
   add_executable(clipforge_export tools/clipforge_export.cpp)
@@ -133,6 +133,11 @@ if(CLIPFORGE_BUILD_APP)
     if(TARGET clipforge_media)
       target_link_libraries(ClipForge PRIVATE clipforge_media)
       target_compile_definitions(ClipForge PRIVATE CLIPFORGE_WITH_EXPORT=1)
+      if(ANDROID AND CLIPFORGE_ANDROID_DEPS)
+        # FFmpeg is a shared library on Android; it has to travel inside the APK.
+        set_target_properties(ClipForge PROPERTIES QT_ANDROID_EXTRA_LIBS
+          "${_deps}/lib/libavformat.so;${_deps}/lib/libavcodec.so;${_deps}/lib/libavutil.so;${_deps}/lib/libswscale.so;${_deps}/lib/libswresample.so")
+      endif()
     endif()
     target_compile_options(ClipForge PRIVATE
       $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
