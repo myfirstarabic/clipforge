@@ -9,8 +9,8 @@ Workflow: `.github/workflows/ci.yml`
 
 ## Current state
 
-Last recorded run: [run 52623337726](https://github.com/myfirstarabic/clipforge/actions/runs/52623337726)
-on commit `92de941`, 2026-12-29. All four jobs pass.
+Last recorded run: [run 52625620718](https://github.com/myfirstarabic/clipforge/actions/runs/52625620718)
+on commit `a38af4b`, 2026-12-30. All four jobs pass.
 
 | Job | Result | What it proves |
 | --- | --- | --- |
@@ -328,7 +328,10 @@ publishes it as a release asset.
   stack is linked, packaged and inspected; that is all.
 - **The Windows window has never been opened.** The executable is built and the
   export tool runs in CI, but the GUI has not been launched.
-- **No UI test exists.** The QML is compiled, not exercised.
+- **No UI test exists.** The QML is compiled, not exercised, and the timeline
+  strip added in `a38af4b` has never been seen on a screen: its layout, its drag
+  and trim gestures and its legibility on a phone are all unverified. Compiling is
+  not looking.
 - **No performance numbers.** NFR-3 (200 clips + 500 cues under 200 ms) is
   unmeasured, and no export speed figure exists on any platform.
 - **Compositing is layering, not blending.** Two visible video tracks composite

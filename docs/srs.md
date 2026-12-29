@@ -209,7 +209,7 @@ export layer is proven by CI on Linux and Windows and only compiled on Android.
 | ID | Requirement | Status |
 | --- | --- | --- |
 | FR-UI1 | Arabic interface, right-to-left layout, Arabic subtitles aligned to the right. | Compiled: the QML uses Arabic labels and reads `hasRtl()` per cue. The layout itself has never been seen on a device. |
-| FR-UI2 | Timeline view with tracks, clips, playhead, zoom and scroll. | Partly compiled: the QML shows a track selector, a clip list and a slider for the playhead. There is no graphical timeline strip yet. Designed. |
+| FR-UI2 | Timeline view with tracks, clips, playhead, zoom and scroll. | Built, never seen: `src/ui/TimelineView.qml` draws one row per track, each clip as a block with its name and length, a playhead you can click or drag, drag to move, edge drag to trim, a zoom slider, horizontal scrolling and the export in/out marks over the same rows. The Windows and Android jobs compile it; nobody has looked at it on a screen. |
 | FR-UI3 | Preview area with the current frame. | Compiled (`VideoOutput` fed by `QMediaPlayer`). |
 | FR-UI4 | Subtitle list editor with in-place text editing. | Designed. The current QML lists cues and can jump to one; it does not edit text. |
 | FR-UI5 | Every action reachable without a keyboard. | Designed |

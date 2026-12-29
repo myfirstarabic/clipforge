@@ -180,10 +180,17 @@ probe a file's duration before the clip is created.
 What the interface does today: a track selector, add/remove track, a playhead
 slider, a clip list with trim/split/delete/ripple/move actions, undo and redo,
 a subtitle list with shift/stretch/split/merge/clamp/renumber/export, project
-open and save, a relink button when media is missing, and an export panel with
-size, frame rate, bitrate and a whole-timeline-or-range switch that feeds the
-engine's export plan. There is no graphical timeline strip yet, and none of the
-interface has been seen on a screen: the QML is compiled by CI, not exercised.
+open and save, a relink button when media is missing, a timeline strip
+(`TimelineView.qml`) with a row per track, clips as blocks, a draggable playhead,
+move, edge trim, zoom and the export in/out marks, and an export panel with size,
+frame rate, bitrate and a whole-timeline-or-range switch that feeds the engine's
+export plan.
+
+The strip holds no copy of the model: a drag or a trim goes to the controller and
+the block is redrawn from the engine's answer, so a refused edit shows the old
+position instead of a lie. None of the interface has been seen on a screen - the
+QML is compiled by CI, not exercised - and that is the largest unproven part of
+the project.
 
 ## 6. Media and render pipeline
 
