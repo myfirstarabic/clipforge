@@ -192,25 +192,69 @@ jobs:
   #    builds the input clip, the engine exports it with the subtitle burned in,
   #    and tools/verify_export.py inspects the result with ffprobe and a pixel
   #    measurement. A subtitle that is silently not burned in fails the job.
+  #
+  #    Ubuntu's own FFmpeg is built with GPL components and without openh264, so
+  #    it cannot provide an LGPL H.264 encoder. This job builds FFmpeg itself
+  #    with --disable-gpl --enable-libopenh264, which is the licence position the
+  #    product ships under. The build is cached between runs.
   # -------------------------------------------------------------------------
   media-export:
     name: Linux - headless export (FFmpeg + libass)
     runs-on: ubuntu-latest
+    env:
+      FFMPEG_VERSION: '6.1.2'
+      FFMPEG_PREFIX: ${{ github.workspace }}/ffmpeg-lgpl
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install FFmpeg, libass and a font
+      - name: Install build tools, libass, openh264 and a font
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            ffmpeg pkg-config libavformat-dev libavcodec-dev libavutil-dev \
-            libswscale-dev libswresample-dev libass-dev fonts-dejavu-core
+            ffmpeg pkg-config build-essential nasm yasm \
+            libopenh264-dev libass-dev fonts-dejavu-core
 
-      - name: Which H.264 encoders this FFmpeg has
-        run: ffmpeg -hide_banner -encoders 2>/dev/null | grep -iE '264' || echo "no H.264 encoder listed"
+      - name: Which H.264 encoders the system FFmpeg has
+        run: ffmpeg -hide_banner -encoders 2>/dev/null | grep -iE '264' || echo "none listed"
 
-      - name: Configure
-        run: cmake -S . -B build-media -DCMAKE_BUILD_TYPE=Release -DCLIPFORGE_BUILD_APP=OFF
+      - name: Cache the LGPL FFmpeg build
+        id: ffmpeg-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.FFMPEG_PREFIX }}
+          key: ffmpeg-lgpl-${{ env.FFMPEG_VERSION }}-openh264-${{ runner.os }}
+
+      - name: Build FFmpeg (LGPL, with libopenh264)
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSLo ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz"
+          tar xf ffmpeg.tar.xz
+          cd "ffmpeg-${FFMPEG_VERSION}"
+          ./configure --prefix="$FFMPEG_PREFIX" \
+            --disable-gpl --disable-nonfree --disable-doc --disable-programs \
+            --disable-avdevice --disable-postproc --disable-network --disable-autodetect \
+            --disable-everything --enable-swscale --enable-swresample \
+            --enable-libopenh264 \
+            --enable-decoder=h264,hevc,mpeg4,aac,mp3,opus,vorbis,flac,pcm_s16le \
+            --enable-parser=h264,hevc,mpeg4video,aac,opus,vorbis \
+            --enable-demuxer=mov,matroska,mp3,ogg,wav,flac,h264,hevc \
+            --enable-muxer=mp4,mov \
+            --enable-encoder=libopenh264,aac \
+            --enable-protocol=file \
+            --disable-static --enable-shared
+          make -j"$(nproc)"
+          make install
+
+      - name: Confirm the encoder this build will use
+        run: |
+          grep -i "openh264" "$FFMPEG_PREFIX/lib/pkgconfig/libavcodec.pc" \
+            || echo "note: the pkg-config file does not list openh264; the export step decides"
+          ls "$FFMPEG_PREFIX/lib"
+
+      - name: Configure against the LGPL FFmpeg
+        run: |
+          export PKG_CONFIG_PATH="$FFMPEG_PREFIX/lib/pkgconfig"
+          cmake -S . -B build-media -DCMAKE_BUILD_TYPE=Release -DCLIPFORGE_BUILD_APP=OFF
 
       - name: Build
         run: cmake --build build-media --parallel
@@ -225,10 +269,13 @@ jobs:
           printf '1\n00:00:01,000 --> 00:00:02,500\nClipForge export test\n\n' > work/subs.srt
 
       - name: Probe the source through the engine
-        run: ./build-media/clipforge_export probe work/source.mp4
+        run: |
+          export LD_LIBRARY_PATH="$FFMPEG_PREFIX/lib"
+          ./build-media/clipforge_export probe work/source.mp4
 
       - name: Export 1.0s-3.0s with the subtitle burned in
         run: |
+          export LD_LIBRARY_PATH="$FFMPEG_PREFIX/lib"
           ./build-media/clipforge_export export --input work/source.mp4 --in 1000 --out 3000 \
             --output work/out.mp4 --srt work/subs.srt --fps 25 --size 640x360
 
@@ -239,6 +286,7 @@ jobs:
 
       - name: Cancelling stops the export and leaves no file
         run: |
+          export LD_LIBRARY_PATH="$FFMPEG_PREFIX/lib"
           set +e
           ./build-media/clipforge_export export --input work/source.mp4 --in 0 --out 4000 \
             --output work/cancelled.mp4 --srt work/subs.srt --cancel-after-frames 10
