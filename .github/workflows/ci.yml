@@ -108,7 +108,7 @@ jobs:
         shell: pwsh
         run: |
           cmake -S . -B build -G Ninja `
-            -DCMAKE_BUILD_TYPE=Debug `
+            -DCMAKE_BUILD_TYPE=Release `
             -DCMAKE_PREFIX_PATH="C:\Qt\$env:QT_DESKTOP_VERSION\msvc2022_64" `
             -DCLIPFORGE_WINDOWS_DEPS="$env:FFMPEG_ROOT" `
             -DCLIPFORGE_WINDOWS_LIBASS="$env:LIBASS_ROOT" `
@@ -146,6 +146,48 @@ jobs:
             --expect-duration 2.0 --width 640 --height 360 --sub-time 1.5 --in-ms 1000
           if ($LASTEXITCODE -ne 0) { Write-Error "the verification failed"; exit 1 }
 
+      # A folder someone can copy to another machine: the exe, its Qt DLLs, the
+      # FFmpeg and libass DLLs, and the QML that windeployqt can find.
+      - name: Stage a Windows folder with the DLLs next to the exe
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $qt = "C:\Qt\$env:QT_DESKTOP_VERSION\msvc2022_64\bin"
+          $exe = Get-ChildItem -Path build -Recurse -Filter ClipForge.exe | Select-Object -First 1
+          $tool = Get-ChildItem -Path build -Recurse -Filter clipforge_export.exe | Select-Object -First 1
+          if (-not $exe -or -not $tool) { Write-Error "the executables were not produced"; exit 1 }
+          Copy-Item $exe.FullName dist\
+          Copy-Item $tool.FullName dist\
+          & "$qt\windeployqt.exe" --release --no-translations --qmldir src/ui "dist\ClipForge.exe"
+          if ($LASTEXITCODE -ne 0) { Write-Error "windeployqt failed"; exit 1 }
+          Copy-Item "$env:FFMPEG_ROOT\bin\*.dll" dist\
+          Copy-Item "$env:LIBASS_ROOT\bin\*.dll" dist\
+          $sum = (Get-ChildItem dist -Recurse -File | Measure-Object -Property Length -Sum)
+          Write-Host "folder: $($sum.Count) files, $([math]::Round($sum.Sum/1MB,1)) MiB"
+          Get-ChildItem dist -File | Select-Object -ExpandProperty Name
+
+      # The proof that the folder is complete: nothing on PATH but Windows itself,
+      # so every DLL the tool loads has to come from next to the exe.
+      - name: Run the export from that folder alone
+        shell: pwsh
+        run: |
+          $py = (Get-Command python).Source
+          $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot"
+          .\dist\clipforge_export.exe export --input work\source.mp4 --in 1000 --out 3000 `
+            --output work\staged.mp4 --srt work\subs.srt --fps 25 --size 640x360
+          if ($LASTEXITCODE -ne 0) { Write-Error "the export from the staged folder failed"; exit 1 }
+          & $py tools\verify_export.py --output work\staged.mp4 --source work\source.mp4 `
+            --expect-duration 2.0 --width 640 --height 360 --sub-time 1.5 --in-ms 1000
+          if ($LASTEXITCODE -ne 0) { Write-Error "the staged export did not verify"; exit 1 }
+          Write-Host "the staged folder exports on its own"
+
+      - name: Upload the Windows folder
+        uses: actions/upload-artifact@v4
+        with:
+          name: clipforge-windows-folder
+          path: dist
+          if-no-files-found: error
+
       - name: Upload the Windows export
         if: always()
         uses: actions/upload-artifact@v4
@@ -153,6 +195,7 @@ jobs:
           name: clipforge-export-windows
           path: |
             work/out.mp4
+            work/staged.mp4
             work/source.mp4
           if-no-files-found: warn
 
