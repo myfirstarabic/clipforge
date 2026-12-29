@@ -394,6 +394,17 @@ export possible, which was the point of keeping it free of media code.
   `QT_ANDROID_PACKAGE_SOURCE_DIR` together with the java sources. A missing
   template, or one without an `<application>` element, fails the configure rather
   than producing an APK without the service.
+- **Where the export goes.** Not where the dialog says, because on Android the
+  dialog does not give a path: `QAndroidPlatformFileDialogHelper` answers with
+  `QUrl(uri.toString())`, a `content://` URI, and FFmpeg cannot open one. So on
+  Android the export is written into the app's cache and `MediaPublisher` copies
+  the finished file into shared storage afterwards: a MediaStore insert under
+  `Movies/ClipForge` with `IS_PENDING` from Android 10, where no permission is
+  needed and the gallery lists it, and a direct copy into the same folder on
+  Android 6 to 9, which needs `WRITE_EXTERNAL_STORAGE` (declared with
+  `maxSdkVersion="28"`) plus a media scan. The completion message names the
+  location, and a failed copy is reported as a failed copy, not as a failed
+  export. Desktop is untouched: there the dialog's path is the path.
 - **What the service cannot do.** Swiping the task away destroys the activity, Qt
   ends the application, and a service in the same process ends with it. Surviving
   that needs the export in a separate process, which is not built. Nor is any of

@@ -6,7 +6,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Below Android 10 the finished export is copied into the public Movies folder
-         directly, which needs this. From Android 10 MediaStore does it without one. -->
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
-        android:maxSdkVersion="28" />
+    <!-- WRITE_EXTERNAL_STORAGE is deliberately not declared here: the export copies
+         the finished file into the public Movies folder below Android 10, which needs
+         it, but androiddeployqt already puts it in the manifest through
+         %%INSERT_PERMISSIONS%%, and declaring it twice fails the manifest merger. CI
+         asserts it is in the packaged manifest, so the day it stops being added the
+         build says so. -->
