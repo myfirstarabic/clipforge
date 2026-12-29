@@ -8,13 +8,30 @@
 
 | الطبقة | الحالة |
 | --- | --- |
-| المحرّك (C++17 بدون Qt) | **مبني ومُختبر**: 5 برامج اختبار، 812 فحص، كلها ناجحة على Linux |
-| طبقة Qt/QML | **بتُبنى على Windows في CI**، ما اشتغلتش على جهاز حقيقي لحد الآن |
-| تطبيق Android (APK) | **بيتبني في CI**، ما اتصبّش على موبايل لحد الآن |
-| الميديا، التصدير، الصوت، المؤثرات | **مصمّمة بالكامل، بدون كود** (شوف `docs/architecture.md`) |
+| المحرّك (C++17 بدون Qt) | **مبني ومُختبر**: 5 برامج اختبار، 812 فحص، كلها ناجحة على Linux و MSVC |
+| قراءة الميديا (`src/media`) | **مبني ومُشغَّل في CI**: المدة والمقاس ومعدّل الإطارات والترميزات من libavformat |
+| التصدير وحرق الترجمة (`src/render`) | **مبني ومُشغَّل في CI على Linux و Windows**: مقطع بيتقص، الترجمة بتتحرق بـ libass، والملف بيتحوّل MP4 بـ H.264 + AAC |
+| تطبيق Windows | **بيتبني في CI، والتصدير بيشتغل جواه في CI**، بس الشباك نفسه ما اتفتحش على جهاز حقيقي |
+| تطبيق Android (APK) | **بيتبني وبيتوقّع (signed) في CI**، ومتاح للتنزيل من غير حساب GitHub. الميديا مربوطة جواه، بس ما اتشغّلش على موبايل لحد الآن |
+| الصوت (الكسب والـ Fades والخلط) | **مصمّم بدون كود**؛ التصدير بياخد صوت المقطع نفسه ويعيد ترميزه AAC |
+| المؤثرات والانتقالات | **مصمّمة بدون كود** (`.cfs` schema 2 ملهاش مكان ليهم) |
 
 القاعدة اللي ماشيين عليها: مفيش وظيفة بتتقال إنها خلصت غير لما يكون فيه بناء ناجح
 واختبارات موثّقة. أي حاجة لسه مش مبنية مكتوبة باسمها في `docs/srs.md`.
+
+## تنزيل APK
+
+آخر نسخة موقّعة (debug) بتتنشر تلقائياً مع كل بناء ناجح:
+
+```
+https://github.com/myfirstarabic/clipforge/releases
+```
+
+- المقاس: 29,945,059 بايت (حوالي 28.6 ميجابايت).
+- **موقّع بمفتاح debug**، يعني Android هيعرض تحذير "مطوّر غير معروف"، والتطبيق مش
+  هيتحدّث بنسخة موقّعة بمفتاح تاني. النسخة اللي للناس محتاجة مفتاح خاص بصاحبه.
+- arm64-v8a فقط، و Android 6.0 (API 23) وأحدث. مش هيتثبّت على جهاز 32-bit أو x86.
+- **ما اتجربش على موبايل لحد الآن.** أول حاجة في المرحلة الجاية.
 
 ## الهيكل
 
@@ -23,17 +40,18 @@ src/core/          مكدّس الأوامر (Undo/Redo) المشترك
 src/timeline/      المخطط الزمني: مسارات، مقاطع، قص، تقسيم، Snapping
 src/subtitles/     نموذج الترجمة + SRT + ASS/SSA + عمليات التعديل
 src/project/       ملف المشروع .cfs + JSON + الحفظ الآمن + الاسترجاع + Relink
+src/media/         قراءة الملفات: libavformat — المدة، المقاس، الإطارات، الترميزات
+src/render/        حرق الترجمة بـ libass + التصدير: فك الترميز، الترميز، الـ MP4
 src/ui/            طبقة Qt/QML — واجهة فقط، بلا منطق تحرير
-src/media/         (مصمّمة) فك الحاويات وفك التشفير
 src/audio/         (مصمّمة) الكسب والـ Fades والخلط
 src/effects/       (مصمّمة) المؤثرات والانتقالات
-src/render/        (مصمّمة) خطة التصدير ومحرّك الترميز
-src/platform/windows/   (مصمّمة) تغليف Windows
+src/platform/windows/   (مصمّمة) تغليف Windows: windeployqt + الـ DLLs
 src/platform/android/   (مصمّمة) content:// والتخزين والتصدير الطويل
 tests/             5 برامج اختبار (812 فحص) بدون أي مكتبة اختبار
-tools/             clipforge_cli — المحرّك من سطر الأوامر
-docs/              SRS + Architecture + مخطط ملف المشروع
-assets/            (فاضي) الأيقونة وخط عربي
+tools/             clipforge_cli (المحرّك)، clipforge_export (قراءة وتصدير)،
+                   verify_export.py (التحقق من الـ MP4)، android/build-deps.sh
+assets/fonts/      DejaVu Sans + Noto Sans Arabic (مترجمين جوه البرنامج)
+docs/              SRS + Architecture + مخطط ملف المشروع + حالة CI
 ```
 
 ## البناء والاختبار (بدون Qt)
@@ -44,7 +62,8 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
-المتطلبات: مُصرِّف C++17 (g++ 11 أو MSVC 2022) و CMake 3.21+. مفيش Qt ولا FFmpeg.
+المتطلبات: مُصرِّف C++17 (g++ 11 أو MSVC 2022) و CMake 3.21+. مفيش Qt ولا FFmpeg
+مطلوبين للمحرّك؛ طبقة الميديا بتتبني بس لو اتلقى FFmpeg و libass.
 
 نتيجة ctest على هذا الإصدار:
 
@@ -58,56 +77,83 @@ ctest --test-dir build --output-on-failure
 100% tests passed, 0 tests failed out of 5
 ```
 
-## تطبيق سطح المكتب (Windows)
-
-محتاج Qt 6.5+ مع Qt Quick و Qt Quick Controls 2 و Qt Multimedia:
+## التصدير من سطر الأوامر
 
 ```
-cmake -S . -B build -DCMAKE_PREFIX_PATH=C:\Qt\6.8.3\msvc2022_64
+clipforge_export probe clip.mp4
+clipforge_export export --input clip.mp4 --in 1000 --out 3000 \
+  --output out.mp4 --srt subs.srt --fps 25 --size 640x360 \
+  --font-dir assets/fonts
+python3 tools/verify_export.py --output out.mp4 --source clip.mp4 \
+  --expect-duration 2.0 --width 640 --height 360 --sub-time 1.5 --in-ms 1000
+```
+
+`--cancel-after-frames N` بيوقف التصدير ويسيب الملف ممسوح — ده اللي CI بيستخدمه
+علشان يثبت إن الإلغاء ما بيسيبش ملف نصّه.
+
+## تطبيق سطح المكتب (Windows)
+
+محتاج Qt 6.5+ مع Qt Quick و Qt Quick Controls 2 و Qt Multimedia، وكمان FFmpeg
+و libass لو عايز التصدير:
+
+```
+cmake -S . -B build -DCMAKE_PREFIX_PATH=C:\Qt\6.8.3\msvc2022_64 `
+  -DCLIPFORGE_WINDOWS_DEPS=C:\vcpkg\installed\x64-windows `
+  -DCLIPFORGE_WINDOWS_LIBASS=C:\vcpkg\installed\x64-windows
 cmake --build build --config Debug
 ```
 
-CMake يبني المحرّك والاختبارات دايماً، ويضيف التطبيق بس لو لقى Qt.
+CMake يبني المحرّك والاختبارات دايماً، ويضيف التطبيق بس لو لقى Qt، ويضيف طبقة
+الميديا بس لو لقى FFmpeg و libass.
 
 ## تطبيق Android (APK)
 
 الطريقة اللي بنستخدمها في CI (شوف `.github/workflows/ci.yml`): تثبيت Qt for Android
-عن طريق `aqtinstall`، مع NDK و JDK 17، ثم:
+عن طريق `aqtinstall`، مع NDK و JDK 17، ثم بناء مكتبات الميديا:
 
 ```
+tools/android/build-deps.sh        # freetype, fribidi, harfbuzz, openh264, libass, FFmpeg
 cmake -S . -B build-android -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE=<Qt>/android_arm64_v8a/lib/cmake/Qt6/qt.toolchain.cmake \
-  -DQT_HOST_PATH=<Qt-host> -DCMAKE_BUILD_TYPE=Release
+  -DQT_HOST_PATH=<Qt-host> -DCLIPFORGE_ANDROID_DEPS=<deps-prefix> \
+  -DCMAKE_BUILD_TYPE=Release
 cmake --build build-android
 ```
 
-الـ APK بيطلع جوه `build-android`، وبيترفع كـ artifact على كل بناء.
+الـ APK اللي بيطلع من `androiddeployqt` بيبقى **غير موقّع** ومش بيتثبّت؛ الـ CI
+بيعمل zipalign و يوقّعه بمفتاح debug ويتحقق من التوقيع وينشره.
 
 ## البناء على GitHub Actions
 
-تلات وظايف في `.github/workflows/ci.yml`:
+أربع وظايف في `.github/workflows/ci.yml`:
 
 | الوظيفة | بتعمل إيه |
 | --- | --- |
-| `Linux - engine build and tests` | بتبني المحرّك وتشغّل 812 فحص بدون Qt، وبتفشل لو أي ملف في المحرّك ضمّ هيدر Qt أو FFmpeg |
-| `Windows - Qt application (MSVC 2022)` | بتثبّت Qt 6.8.3 بـ aqtinstall، وتبني التطبيق بـ MSVC، وتشغّل اختبارات المحرّك على مُصرِّف تاني |
-| `Android - APK (arm64-v8a)` | بتثبّت Qt for Android والـ NDK، وتبني APK |
+| `Linux - engine build and tests (no Qt)` | بتبني المحرّك وتشغّل 812 فحص بدون Qt، وبتفشل لو أي ملف في المحرّك ضمّ هيدر Qt أو FFmpeg |
+| `Linux - headless export (FFmpeg + libass)` | بتبني FFmpeg LGPL، بتعمل مقطع اختبار، بتصدّره بترجمة محروقة، وبتتحقق من الـ MP4 ومن البكسلات، وبتتأكد إن الإلغاء ما بيسيبش ملف |
+| `Windows - Qt application (MSVC 2022)` | بتثبّت Qt 6.8.3 و FFmpeg و libass بـ vcpkg، بتبني التطبيق بـ MSVC، بتشغّل اختبارات المحرّك، وبتصدّر مقطع وتتحقق منه |
+| `Android - APK (arm64-v8a)` | بتعمل cross-compile للميديا بـ NDK، بتبني APK، بتتأكد إن مكتبات FFmpeg و libass جواه، وبتوقّعه وتنشره |
 
 نتيجة آخر تشغيل مسجّلة في `docs/ci-status.md`، والأخطاء الحقيقية مكتوبة بنصّها.
 
 ## الوثائق
 
-- `docs/srs.md` — متطلبات المنتج، وكل متطلب مكتوب جانبه: مبني / بيتصرّف / مصمّم.
+- `docs/srs.md` — متطلبات المنتج، وكل متطلب مكتوب جانبه: مبني / بيشتغل في CI / بيتصرّف / مصمّم.
 - `docs/architecture.md` — التصميم، الطبقات، القرارات، المخاطر، وخطة المراحل.
 - `docs/cfs-schema.md` — صيغة ملف المشروع `.cfs` (الإصدار 2) بالتفصيل.
+- `docs/ci-status.md` — كل وظيفة في CI: بتثبت إيه، وإيه اللي لسه مش مثبت.
 
 ## الحدود الحالية (بصراحة)
 
-- **مفيش تصدير فيديو ولا حرق ترجمة على الفيديو.** المحرّك بيجهّز القرارات، ومفيش
-  مُرمِّز في المشروع لسه.
-- **مفيش فك تشفير خاص بينا**: معاينة الفيديو ومدة الملف بتيجي من `QMediaPlayer`
-  في طبقة Qt، والمحرّك بياخد الأرقام جاهزة.
+- **التصدير بيشتغل على مقطع واحد في المرة.** مش المخطط الزمني كله: مفيش خطة رسم
+  لعدة مقاطع، ولا خلط صوت، ولا طريقة محددة للفراغات بين المقاطع.
+- **المُرمِّز software**: openh264 على المعالج. MediaCodec (عتاد الموبايل) لسه
+  ما اتربطش، فالطريق الأسرع على الموبايل لسه شغل.
+- **الـ APK ما اتثبّتش وما اتشغّلتش على موبايل**، ولا أي ملف تنفيذي Android اتشغّل.
+- **تطبيق Windows ما اتفتحش على جهاز**: التصدير بيشتغل في CI لأن الوظيفة بتحط
+  مجلدات الـ DLL في `PATH`؛ مجلد التوزيع اللي جانب الـ exe لسه ما اتبناش.
+- **مفيش فك تشفير خاص بينا للمعاينة**: المعاينة ومدة الملف بتيجي من `QMediaPlayer`،
+  والمحرّك بياخد الأرقام جاهزة. التصدير بيستخدم `src/media` بتاعنا.
 - **مفيش Waveform ولا Thumbnails ولا مؤثرات ولا انتقالات ولا خلط صوت.**
 - **مفيش شريط زمني رسومي**: الواجهة الحالية فيها قائمة مقاطع وسلايدر للمؤشر.
-- **التطبيق ما اتجربش على جهاز حقيقي** — لا على Android ولا على Windows.
 - **مشروع واحد مفتوح في المرة**، ومفيش مزامنة سحابية، ومفيش شبكة أصلاً.

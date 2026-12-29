@@ -1,12 +1,14 @@
 # ClipForge Studio - Architecture
 
-Version 0.3.0 (stage 1). Written 2026-12-29.
+Version 0.4.0 (stage 2). Written 2026-12-29, revised 2026-12-29 for the media
+and export stage.
 Companion documents: `docs/srs.md` (what the product must do) and
 `docs/cfs-schema.md` (the project file byte format).
 
 The same status words are used here as in the SRS: **Built** (code exists and
-tests pass in CI), **Compiled** (CI builds it for that platform, nobody has run
-it), **Designed** (specified, no code), **Out of scope**.
+tests pass in CI), **Run in CI** (CI executes it and asserts on the real output),
+**Compiled** (CI builds it for that platform, nobody has run it), **Designed**
+(specified, no code), **Out of scope**.
 
 ---
 
@@ -42,16 +44,19 @@ folder, and why the Qt shell probes media duration and passes the number in.
 |  Engine                   src/timeline  src/subtitles         |  Built
 |  pure C++17               src/project   src/core              |  + tested
 +---------------------------------------------------------------+
-|  Media layer (planned)    src/media  src/audio  src/render    |  Designed
-|  demux, decode, mix, encode                                   |
+|  Media and render         src/media  src/render               |  Run in CI
+|  libavformat, libavcodec, libswscale, libass, openh264, AAC   |  Linux+Windows
 +---------------------------------------------------------------+
-|  Platform layer (planned) src/platform/windows, .../android   |  Designed
+|  Platform layer           src/platform/windows, .../android   |  Designed
 +---------------------------------------------------------------+
 ```
 
 Dependencies point downward only. The engine includes nothing from the layers
-below it because it does not use them; the shell includes the engine and never
-the reverse. CI enforces the first half of that with a grep that fails the build
+below it because it does not use them; the shell includes the engine and the
+media layer, never the reverse. The media layer is a separate CMake target
+(`clipforge_media`) that the Qt application and the `clipforge_export` tool link
+against, and it is optional: without FFmpeg and libass found, the engine, the
+tests and the CLI still build. CI enforces the first half of that with a grep that fails the build
 if `src/core`, `src/timeline`, `src/project` or `src/subtitles` includes a Qt or
 FFmpeg header.
 
@@ -64,15 +69,15 @@ FFmpeg header.
 | `src/subtitles` | `Cue`, `SubtitleList`, SRT and ASS readers/writers | Built, 199 checks |
 | `src/project` | `Project`, `.cfs` serialisation, atomic save, recovery, relink, JSON | Built, 90 checks |
 | `src/ui` | Qt entry point, `Controller`, `Main.qml` | Compiled in CI |
-| `src/media` | Demux, decode, probe, caches | Designed |
+| `src/media` | `probeMedia`: duration, frame size, frame rate, codecs through libavformat | Built, run in CI |
+| `src/render` | `SubtitleRenderer` (libass) and `exportClip` (decode, burn, encode, mux) | Built, run in CI |
 | `src/audio` | Gain, fades, mixing | Designed |
 | `src/effects` | Effect graph, transitions, keyframes | Designed |
-| `src/render` | Render graph, export plan, encoder driver | Designed |
 | `src/platform/windows` | Windows-only packaging and integration | Designed |
 | `src/platform/android` | `content://`, storage, foreground export | Designed |
 | `tests` | 5 executables, 812 checks, no framework | Built |
-| `tools` | `clipforge_cli`, the engine from a terminal | Built |
-| `assets` | Icon, Arabic font, images | Empty |
+| `tools` | `clipforge_cli` (engine), `clipforge_export` (probe and export), `verify_export.py`, `android/build-deps.sh` | Built, run in CI |
+| `assets` | DejaVu Sans and Noto Sans Arabic, compiled in as Qt resources | Built |
 | `docs` | This document, the SRS, the project schema | Written |
 
 `src/core` and `src/timeline` are separate on purpose: `core` holds services
@@ -178,61 +183,91 @@ a subtitle list with shift/stretch/split/merge/clamp/renumber/export, project
 open and save, and a relink button when media is missing. There is no graphical
 timeline strip yet.
 
-## 6. Media and render pipeline (designed, not built)
+## 6. Media and render pipeline
 
-Nothing in this section exists. It is written down so the next stage has a
-target and so the licence question is answered before code is written.
+This section describes what exists. Where a piece is missing, it says so.
 
-### 6.1 Layers
+### 6.1 The path an export takes
 
 ```
-timeline query  ->  render plan  ->  decoder(s)  ->  frame stage  ->  encoder
-(subtitles too)     (src/render)     (src/media)     (effects)        (platform)
+clipforge_export export --input --in --out --output --srt --size --fps --font-dir
+        |
+        v
+probeMedia (src/media, libavformat)      duration, size, frame rate, streams
+        |
+        v
+SubtitleList::textAs(Ass)                one ASS document, styles included
+        |
+        v
+decode loop (libavcodec + libswscale)    source frames decoded and scaled to
+        |                                the output size, RGBA
+        v
+SubtitleRenderer (libass)                blends the cue at this timestamp into
+        |                                the same RGBA buffer
+        v
+openh264                                 H.264, one access unit per frame
+        |
+        v
+AAC encoder (FFmpeg's native aac)  --->  MP4 muxer (libavformat)
 ```
 
-1. **Render plan.** For an output time range, ask the timeline which clip is
-   visible on each track and which source range is needed. This is arithmetic
-   over data the engine already holds, and it belongs in `src/render` so it can
-   be unit-tested without a decoder.
-2. **Decode.** A `Decoder` interface returns frames by source timestamp, with a
-   small LRU cache keyed by `(file, timestamp)`. Backed by FFmpeg's
-   `libavformat`/`libavcodec` on both platforms.
-3. **Frame stage.** Compositing, scaling and the effect graph. Straight
-   `libswscale` and CPU work first; GPU paths only if measurement demands it.
-4. **Subtitles.** Two routes, and the project should support both: write the
-   cues to a temporary ASS file and let `libass` render them into the frame
-   (accurate, needs libass), or mux a soft subtitle track into the container
-   (cheap, but not burned in).
-5. **Encode.** Either FFmpeg's encoders or the platform encoder (MediaCodec on
-   Android, Media Foundation on Windows). See 6.3.
+The whole path is synchronous inside one worker thread. The Qt shell starts that
+thread and polls a cancel flag; the CLI can cancel after a given number of
+frames, which is how CI proves the cancellation path.
 
-### 6.2 Threading
+The decisions the code makes, and where each comes from:
 
-Designed model: one UI thread, one decode thread per active track with a bounded
-queue, one encode thread, and a preview path that drops frames rather than
-blocking. The engine stays single-threaded and is only ever called from the UI
-thread; it holds no locks and no thread state, which is exactly what makes that
-possible.
+| Question | Answer |
+| --- | --- |
+| Which source range? | `ExportSettings::inMs`/`outMs`, applied as a seek plus a frame limit |
+| Output size? | `width`/`height`, 0 meaning the source size; libswscale does the scaling |
+| Output frame rate? | `fps`, 0 meaning the source rate rounded; frames are resampled by timestamp |
+| Which audio? | The audio stream of the same file, decoded, resampled to the output layout, re-encoded as AAC |
+| Which subtitles? | The ASS document handed in; the caller builds it from the project |
+| Which font? | `fontFile` or `fontDir` when given (Android has no fontconfig), otherwise the system font database |
+| How much progress? | Encoded frames over the expected count, reported once per frame |
+| What does cancel do? | Stops the loop, closes the muxer, deletes the partial file, returns `Cancelled` |
+
+### 6.2 Why one clip, not the whole timeline
+
+A render plan for several clips needs decisions this project has not made yet:
+what fills a gap, what happens when two tracks are both visible, and how the
+audio of several clips mixes. Rather than guess at them, this stage exports one
+clip's source range. That is a real, useful operation and it is provable end to
+end. The multi-clip plan is the next piece of `src/render`, and it is the reason
+`Timeline::visibleAt(t)` exists.
 
 ### 6.3 Encoder and licence position
 
-FFmpeg is not a dependency today. When it becomes one, the build must stay
-LGPL: that excludes GPL-only components such as `libx264`. Practical options, in
-the order they will be tried:
+The build has to stay LGPL, which excludes GPL-only components such as `libx264`.
+The FFmpeg CI builds are configured `--disable-gpl --enable-libopenh264`, and
+`CLIPFORGE_ALLOW_GPL_ENCODERS` defaults to `OFF`.
 
-1. Platform encoder: MediaCodec (Android) and Media Foundation (Windows). No
-   extra licence obligation beyond the codec patent question, no APK size cost,
-   hardware accelerated. Quality and available settings vary by device.
-2. FFmpeg with a hardware encoder wrapper (`h264_mediacodec`, `h264_mf`), which
-   gives FFmpeg's pipeline with the platform encoder underneath.
-3. A licensed software encoder, if the first two cannot hit the quality target.
+What ships today:
+
+1. **openh264** (BSD, Cisco) for H.264 on every platform. It is the only encoder
+   that builds identically on Linux, Windows and Android from this repository,
+   which is why it went first.
+2. **FFmpeg's native AAC encoder** for audio.
+3. **libass** for the subtitle raster.
+
+What is not wired, in the order it should be tried:
+
+1. **MediaCodec on Android.** The hardware path a phone wants: faster, cooler,
+   and able to encode the sizes a phone shoots. It needs a JNI surface and an
+   `AMediaCodec` loop, and the encoder in `src/render` has to become an interface
+   with two implementations instead of one function. Until then, an Android
+   export is a CPU export.
+2. **Media Foundation on Windows**, the same shape of work. `h264_mf` through
+   FFmpeg is the cheapest route to it.
+3. **A licensed software encoder**, if quality measurements ever demand it.
 
 ### 6.4 What the engine already provides for this
 
 `Timeline::visibleAt(t)`, clip `{start, in, dur}`, `SubtitleList::textAtTime(t)`
-and `SubtitleList::textAs(Format)` are the whole query surface a renderer needs.
-Export is therefore a new consumer of existing, tested queries, not a rewrite of
-the model.
+and `SubtitleList::textAs(Format)` are the query surface a renderer needs, and
+the export uses the last of them directly. The engine was not changed to make
+export possible, which was the point of keeping it free of media code.
 
 ## 7. Platform layer
 
@@ -247,9 +282,28 @@ the model.
 - **Permissions.** Reading media needs `READ_MEDIA_VIDEO` on API 33+ and
   `READ_EXTERNAL_STORAGE` below that. The manifest change has not been made
   yet; the file picker route avoids the permission entirely.
-- **Packaging.** Qt builds the APK through `androiddeployqt`, which
-  `qt_add_executable` wires up. ABI: arm64-v8a only for now, because each extra
-  ABI multiplies the Qt and FFmpeg payload.
+- **The media stack.** `tools/android/build-deps.sh` cross-compiles the whole
+  chain for arm64-v8a with the NDK: freetype 2.13.2, fribidi 1.0.13, harfbuzz
+  8.3.0, openh264 2.4.1 (through meson, because its makefile does not survive
+  this NDK) and libass 0.17.2, all static, plus FFmpeg 6.1.2 configured
+  `--disable-gpl --enable-libopenh264` as **shared** libraries. FFmpeg is shared
+  because its aarch64 assembly is position-independent code and will not go into
+  a static archive the NDK linker accepts. The archives are stripped with
+  `llvm-strip`. openh264 is C++, so its archive needs `-lc++_static -lc++abi`
+  when the linker is invoked from C; the CMake target passes them.
+- **Fonts.** Android has no fontconfig. The bundled fonts are Qt resources, so
+  the shell unpacks them into the cache folder and hands that directory to libass
+  as `fontDir`. Without it libass draws nothing, which is exactly what happened
+  before the fonts were bundled.
+- **Packaging.** `androiddeployqt` emits an *unsigned* release APK, which cannot
+  be installed. CI zipaligns it, signs it with a generated debug key, verifies
+  the signature, uploads it, and publishes it as a release asset so there is a
+  download link that needs no account. A real release needs a real keystore.
+  ABI: arm64-v8a only, because each extra ABI multiplies the Qt and FFmpeg
+  payload.
+- **What has not run.** No Android binary from this project has been executed,
+  on a device or an emulator. The media stack is linked, packaged and inspected;
+  it is not proven to run.
 - **Long exports.** A render that outlives the activity needs a foreground
   service. Designed.
 
@@ -263,21 +317,33 @@ the model.
   code page, which is a real limitation for Arabic file names; the fix, when it
   matters, is a wide-character path overload in the Windows platform layer, not
   a change in the engine.
-- **Packaging.** `windeployqt` for a distributable folder. Designed.
+- **Media stack.** CI installs an LGPL FFmpeg and libass through vcpkg, builds
+  `clipforge_export.exe` against them, and runs the export in the job. vcpkg
+  names libass's import library `ass.lib`, so CMake searches for the library
+  instead of assuming a file name, and the configure step prints what it found.
+- **Packaging.** `windeployqt` plus a copy of the FFmpeg and libass DLLs next to
+  `ClipForge.exe`, for a folder someone can copy to another machine. Designed,
+  not built: the CI executable runs only because the job puts the DLL directories
+  on `PATH`, which is not something a user can do.
 
 ## 8. Build and CI
 
-One `CMakeLists.txt` at the root. Three options: `CLIPFORGE_BUILD_TESTS`,
-`CLIPFORGE_BUILD_CLI`, `CLIPFORGE_BUILD_APP`. The app is built only when a
-Qt 6.5+ kit is found, so the engine never depends on Qt being installed.
+One `CMakeLists.txt` at the root. Options: `CLIPFORGE_BUILD_TESTS`,
+`CLIPFORGE_BUILD_CLI`, `CLIPFORGE_BUILD_APP`, `CLIPFORGE_WITH_MEDIA` (the
+FFmpeg/libass layer, on by default and skipped when the libraries are missing),
+`CLIPFORGE_ALLOW_GPL_ENCODERS` (off, and turning it on makes the binary GPL), and
+the platform dependency prefixes `CLIPFORGE_ANDROID_DEPS`, `CLIPFORGE_WINDOWS_DEPS`
+and `CLIPFORGE_WINDOWS_LIBASS`. The app is built only when a Qt 6.5+ kit is
+found, so the engine never depends on Qt or FFmpeg being installed.
 
-Three CI jobs, all in `.github/workflows/ci.yml`:
+Four CI jobs, all in `.github/workflows/ci.yml`:
 
 | Job | Runner | What it proves | Qt source |
 | --- | --- | --- | --- |
-| Linux - engine build and tests | `ubuntu-latest` | The engine builds and all 812 checks pass with only g++ and CMake. A grep fails the job if engine sources include a Qt or FFmpeg header. | none |
-| Windows - Qt application | `windows-latest` | The Qt application compiles with MSVC 2022 against a real Qt 6.8.3, and the engine tests pass on a second compiler. | `aqtinstall` |
-| Android - APK | `ubuntu-latest` | An arm64-v8a APK is produced with Qt for Android, the NDK and JDK 17. | `aqtinstall` |
+| Linux - engine build and tests (no Qt) | `ubuntu-latest` | The engine builds and all 812 checks pass with only g++ and CMake. A grep fails the job if engine sources include a Qt or FFmpeg header. | none |
+| Linux - headless export (FFmpeg + libass) | `ubuntu-latest` | A test clip is probed, exported with a burned subtitle, ffprobed, and compared against a reference burn made by ffmpeg's own libass. A cancelled export exits 2 and leaves no file. | none |
+| Windows - Qt application (MSVC 2022) | `windows-2022` | Qt 6.8.3 through `aqtinstall`, the application compiles with MSVC, the engine tests pass on a second compiler, and `clipforge_export.exe` produces and verifies an MP4. | `aqtinstall` |
+| Android - APK (arm64-v8a) | `ubuntu-latest` | The media stack is cross-compiled for arm64, the APK is built with Qt for Android and the NDK, the media symbols and FFmpeg libraries are found inside it, and the APK is signed and published. | `aqtinstall` |
 
 `aqtinstall` is used rather than a third-party installer action so the exact
 Qt version, architecture and modules are visible in the log and pinned in one
@@ -308,9 +374,18 @@ dependency.
 What the tests do **not** cover, and nothing else does yet:
 
 - the Qt shell: no UI test, no `QTest`, no run on a device;
-- the APK: built, never installed;
-- performance: no timing assertions, so NFR-3 is unmeasured;
-- the media path: it does not exist yet.
+- the APK: built, signed, never installed and never executed;
+- performance: no timing assertions, so NFR-3 is unmeasured, and no export
+  speed figure exists on any platform;
+- the media path on Android: linked and packaged, never run.
+
+The media path on Linux and Windows is covered by CI in a different way from the
+engine tests: it runs a real export and checks the file. `tools/verify_export.py`
+asks ffprobe for the container, duration and stream codecs, then decodes a frame
+at subtitle time and looks at the subtitle band's peak luma against a reference
+burn of the same ASS at the same time. Peak, not mean: a subtitle covering a
+small part of the frame moves the mean by less than one unit, which is how a
+silently unburned export passed an earlier version of the check.
 
 ## 10. Failure handling
 
@@ -329,7 +404,9 @@ What the tests do **not** cover, and nothing else does yet:
 | --- | --- | --- |
 | Qt licence (LGPLv3) on a closed store app | Distribution obligation | Ship Qt as shared libraries (default), document the replacement path, or buy a commercial licence before release |
 | FFmpeg licence and codec patents | Cannot ship a GPL build; H.264/AAC patent fees are the distributor's | Prefer platform encoders; keep the build LGPL; decide before writing the encoder |
-| APK size with Qt + FFmpeg | NFR-8 may be missed | arm64 only, shared Qt, trimmed FFmpeg build, measure early. First measurement: 49.9 MiB without FFmpeg |
+| APK size with Qt + FFmpeg | NFR-8 may be missed | arm64 only, shared Qt, trimmed FFmpeg, stripped archives. Measured 2026-12-29 with the media stack inside: 28.6 MiB signed |
+| Android binaries never executed | The export may fail on a phone for a reason CI cannot see | Installing the published APK and running one export on a real device is the first thing the next stage should do |
+| fribidi (LGPL) linked statically into the Android app | LGPL static linking needs a relink path before distribution | Open item: either ship fribidi as a shared library or provide the object files, decided before any release |
 | Qt shell never run on a device | Interface bugs found late | Next stage starts by installing the CI APK on a phone |
 | Android storage rules change per API level | Import breaks on new devices | Keep the copy-into-app-folder path as the fallback; add a descriptor layer for large files |
 | Two Qt versions pinned (desktop 6.8.3, Android 6.7.3) | Divergence | Both are built on every push, so divergence fails CI immediately |
@@ -338,12 +415,13 @@ What the tests do **not** cover, and nothing else does yet:
 
 | Stage | Content | State |
 | --- | --- | --- |
-| 1 | Repository, engine, SRS, architecture, CMake, three CI jobs | This stage |
-| 2 | Install the CI APK on a real phone; fix what the first real run exposes; graphical timeline strip | Not started |
-| 3 | `src/media`: FFmpeg demux and decode, real duration probing, thumbnails and waveforms | Not started |
-| 4 | Export: render plan, encode, subtitle burn-in | Not started |
+| 1 | Repository, engine, SRS, architecture, CMake, CI | Done |
+| 2 | `src/media` probing and decoding, `src/render` subtitle burn and export to MP4 on Linux, Windows and Android; fonts bundled; installable APK | Done, with the Android gaps listed in 7.1 |
+| 3 | MediaCodec on Android, Media Foundation on Windows; the Windows folder with its DLLs; install the APK on a real phone and run one export | In progress |
+| 4 | Multi-clip render plan: several clips in order, gaps, audio mixing | Not started |
 | 5 | Audio gain, fades and mixing | Not started |
-| 6 | Effects, transitions, keyframes, `.cfs` schema 3 | Not started |
+| 6 | Thumbnails and waveforms on the timeline | Not started |
+| 7 | Effects, transitions, keyframes, `.cfs` schema 3 | Not started |
 
 ## 13. Decisions recorded
 
@@ -358,3 +436,8 @@ What the tests do **not** cover, and nothing else does yet:
 | D-7 | Qt 6 with QML, not Qt Widgets | Touch targets on Android, and Qt Quick is the supported mobile path |
 | D-8 | GitHub Actions builds every platform | The development machine cannot build Qt, Android or Windows |
 | D-9 | `aqtinstall` instead of a prebuilt Qt action | The version, arch and modules are visible and pinned in the log |
+| D-10 | openh264 for H.264, not `libx264` | `libx264` is GPL and would make the whole binary GPL; openh264 is BSD and builds the same way on all three platforms |
+| D-11 | FFmpeg shared on Android, static elsewhere | Its aarch64 assembly is PIC-only and will not link into a static archive the NDK accepts |
+| D-12 | Fonts shipped as files and handed to libass by directory | Android has no fontconfig; libass needs real font files to draw Arabic |
+| D-13 | CI signs the APK with a generated debug key and publishes it as a release asset | An unsigned APK cannot be installed, and a release asset is a link that needs no GitHub account |
+| D-14 | Verify a subtitle burn by peak luma of the subtitle band against a reference burn | A mean-luma check cannot see a subtitle that covers a small part of the frame |

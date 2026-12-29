@@ -1,6 +1,7 @@
 # ClipForge Studio - Software Requirements Specification
 
-Version 0.3.0 (stage 1). Written 2026-12-29.
+Version 0.4.0 (stage 2). Written 2026-12-29, revised 2026-12-29 for the media
+and export stage.
 This document describes what the product must do. It does not describe how; the
 architecture document does that, and `docs/cfs-schema.md` defines the project
 file byte format.
@@ -12,6 +13,7 @@ words are used, and they mean exactly this:
 | --- | --- |
 | **Built** | Code exists and is covered by tests that pass in CI on a plain Linux runner. |
 | **Compiled** | Code exists and is compiled by CI for that platform, but no person has run it there yet. No behaviour is claimed. |
+| **Run in CI** | Code exists, CI executes it headlessly and asserts on a real output file. Stronger than Compiled, still short of a person running it on the target device. |
 | **Designed** | Specified in this document, no code written. |
 | **Out of scope** | Not planned for this product. |
 
@@ -66,19 +68,22 @@ videos and adding Arabic subtitles, often offline.
 | UC-7 | Export the finished video with subtitles burned in. |
 | UC-8 | Recover work after the app was killed mid-edit. |
 
-UC-1 to UC-6 are served by the engine today. UC-7 is designed and not built.
-UC-8 is built at the engine level and wired into the shell, which has not been
-run on a device yet.
+UC-1 to UC-6 are served by the engine today. UC-7 is built for one clip at a time
+(a source range with its audio and its subtitles burned in) and proven by CI on
+Linux and Windows; a whole-timeline export that stitches several clips in order
+is designed, not built. UC-8 is built at the engine level and wired into the
+shell, which has not been run on a device yet.
 
 ## 4. System context and platforms
 
 | Platform | Role | Status |
 | --- | --- | --- |
-| Android 6.0+ (API 23), arm64-v8a | Primary target | APK built by CI. Never installed on a device. |
-| Windows 10/11 x64 | Desktop target for the same projects | Application compiled by CI. Never run. |
-| Linux x64 | Development and CI only, engine and tests | Built and tested. |
+| Android 6.0+ (API 23), arm64-v8a | Primary target | A signed, installable APK is built and published by CI. The media stack is linked into it and the arm64 export tool is built, but neither the app nor the export has ever run on a phone or an emulator. |
+| Windows 10/11 x64 | Desktop target for the same projects | The application compiles with MSVC, and the export runs headlessly in CI and produces a checked MP4. The window itself has never been opened. |
+| Linux x64 | Development and CI | Engine and tests built and tested; the export runs headlessly in CI and is the reference platform for the media layer. |
 
-The engine is platform-neutral and is the only part that is proven.
+The engine is platform-neutral and carries the deepest tests. The media and
+export layer is proven by CI on Linux and Windows and only compiled on Android.
 
 ## 5. Functional requirements
 
@@ -143,7 +148,7 @@ The engine is platform-neutral and is the only part that is proven.
 | FR-M1 | Import a picked video or audio file into the project's media folder and store a relative path. | Compiled (Qt shell) |
 | FR-M2 | Probe the duration of an imported file so the clip can be created with the right length. | Compiled (Qt shell, `QMediaPlayer`) |
 | FR-M3 | Play the clip under the playhead in the preview. | Compiled (Qt shell, `QMediaPlayer`) |
-| FR-M4 | Read duration and streams with our own demuxer instead of a player object. | Designed (FR-M2/M3 move to `src/media` once it exists) |
+| FR-M4 | Read duration and streams with our own demuxer instead of a player object. | Built in `src/media` on libavformat: duration, frame size, frame rate, codecs, sample rate and channels. The export path uses it; the preview in the Qt shell still asks `QMediaPlayer`. |
 | FR-M5 | Waveform and thumbnail strips on the timeline. | Designed |
 | FR-M6 | Import from an Android `content://` URI directly. | Designed; the shell copies the file into app storage first, which is why the engine only sees real paths. |
 
@@ -151,12 +156,14 @@ The engine is platform-neutral and is the only part that is proven.
 
 | ID | Requirement | Status |
 | --- | --- | --- |
-| FR-E1 | Export the timeline to a video file with the clips in order and the gaps and cuts preserved. | Designed |
-| FR-E2 | Burn the subtitle document into the exported video. | Designed |
+| FR-E1 | Export the timeline to a video file with the clips in order and the gaps and cuts preserved. | Partly built: one clip's source range exports, with its cut points and its audio. A whole timeline of several clips is Designed. |
+| FR-E2 | Burn the subtitle document into the exported video. | Built and run in CI on Linux and Windows: libass draws the cues into every frame before encoding, and CI extracts a frame at subtitle time and fails if the pixels did not change. |
 | FR-E3 | Export subtitles as a sidecar SRT or ASS file. | Built |
-| FR-E4 | Choose resolution, bitrate, frame rate and codec at export. | Designed |
-| FR-E5 | Hardware-accelerated encode on Android (MediaCodec). | Designed |
-| FR-E6 | The engine supplies the export decisions (which source range is needed at which output time, the subtitle text at each time) without doing any encoding itself. | Built (the queries); the encoder does not exist yet |
+| FR-E4 | Choose resolution, bitrate, frame rate and codec at export. | Built for resolution, frame rate, video bitrate and audio bitrate (CLI flags and `ExportSettings`). The codec is fixed to H.264 in MP4, and the interface exposes none of these settings yet. |
+| FR-E5 | Hardware-accelerated encode on Android (MediaCodec). | Designed. Every build encodes H.264 with openh264 on the CPU. |
+| FR-E6 | The engine supplies the export decisions (which source range is needed at which output time, the subtitle text at each time) without doing any encoding itself. | Built |
+| FR-E7 | Cancelling an export stops it and leaves no output file. | Built and run in CI: the process exits with code 2 and CI asserts the file is absent. |
+| FR-E8 | Export progress that reflects real frames written. | Built: the callback reports encoded frames over the expected count, and the Qt shell shows it while the export runs on its own thread. |
 
 ### 5.7 Audio (FR-A)
 
@@ -164,7 +171,7 @@ The engine is platform-neutral and is the only part that is proven.
 | --- | --- | --- |
 | FR-A1 | Audio tracks and clips on the timeline. | Built (model only) |
 | FR-A2 | Per-clip gain, fades in and out. | Designed |
-| FR-A3 | Mix several audio clips into one stream for export. | Designed |
+| FR-A3 | Mix several audio clips into one stream for export. | Designed. The export takes the audio of the one clip it exports, decodes it and re-encodes it as AAC; there is no mixing yet. |
 | FR-A4 | Several audio channels inside one clip. | Out of scope for 0.x |
 
 ### 5.8 Effects and transitions (FR-F)
@@ -182,10 +189,12 @@ The engine is platform-neutral and is the only part that is proven.
 | --- | --- | --- |
 | FR-PL1 | The engine builds and its tests pass with no Qt, no FFmpeg and no platform SDK. | Built, enforced by a CI check that greps the engine for such headers |
 | FR-PL2 | The Qt application compiles on Windows with MSVC. | Compiled by CI |
-| FR-PL3 | An installable APK is produced for arm64-v8a. | Produced by CI |
+| FR-PL3 | An installable APK is produced for arm64-v8a. | Built: CI zipaligns it, signs it with a generated debug key, verifies the signature, and publishes it as a release asset. |
 | FR-PL4 | The application runs, plays video and edits a project on a real Android device. | Not verified. No person has run it. |
 | FR-PL5 | The application runs on Windows. | Not verified. |
 | FR-PL6 | A function that cannot work on a platform is documented with the reason and an alternative. | Required of every change; the platform READMEs record the current ones |
+| FR-PL7 | The export produces a valid MP4 with a burned subtitle, proven without a person watching. | Built and run in CI on Linux and Windows: ffprobe checks the container, duration, H.264 and AAC, and a pixel check proves the subtitle is on the frame. |
+| FR-PL8 | The same export works on Android. | Compiled only: the arm64 export tool and the media libraries are built and linked into the APK, but no Android binary has ever been executed. |
 
 ### 5.10 Interface (FR-UI)
 
@@ -207,8 +216,8 @@ The engine is platform-neutral and is the only part that is proven.
 | NFR-4 | A save is atomic: a crash never leaves a truncated project. | Built |
 | NFR-5 | The application works fully offline. | Built at engine level; the app makes no network call. |
 | NFR-6 | No user data leaves the device. No analytics, no crash reporting, no account. | Built by absence |
-| NFR-7 | Arabic renders with a chosen, bundled font so the interface looks the same on every device. | Designed. Today the platform default font is used. |
-| NFR-8 | The APK stays under 60 MB for arm64-v8a. | Measured on 2026-12-29: the arm64-v8a Release APK is 52,270,590 bytes (49.9 MiB), so the budget holds with Qt and Qt Multimedia in it. FFmpeg is not linked yet and will add to this. |
+| NFR-7 | Arabic renders with a chosen, bundled font so the interface looks the same on every device. | Built for burned subtitles: `assets/fonts` ships DejaVu Sans and Noto Sans Arabic, they are compiled into the binary as Qt resources, unpacked to the cache folder on Android, and handed to libass as a font directory. The interface itself still uses the platform default font. |
+| NFR-8 | The APK stays under 60 MB for arm64-v8a. | Measured on 2026-12-29 with the media stack inside: the signed arm64-v8a APK is 29,945,059 bytes (28.6 MiB). The 49.9 MiB in the stage-1 record was the unsigned build before the ARM libraries were stripped with `llvm-strip`. |
 | NFR-9 | Text in the repository is UTF-8; the Windows build passes `/utf-8` to MSVC so Arabic string literals survive. | Built |
 
 ## 7. Licensing and compliance
@@ -216,36 +225,50 @@ The engine is platform-neutral and is the only part that is proven.
 | Item | Position |
 | --- | --- |
 | Qt 6 | Used under LGPLv3 for the open-source build. This forces dynamic linking of Qt and a way for the user to replace the Qt libraries; on Android that means shipping Qt as shared libraries in the APK, which Qt's own packaging does by default. A commercial Qt licence would remove that obligation. |
-| FFmpeg (planned) | Not yet a dependency. If linked as LGPL, the build must avoid GPL-only components (for example `libx264`). H.264 encoding would then go through the platform encoder (MediaCodec on Android, Media Foundation on Windows) or through a licensed encoder. This decision is recorded in `docs/architecture.md` before any encoder code is written. |
+| FFmpeg 6.1.2 | A dependency now, built by CI as LGPL (`--disable-gpl --enable-libopenh264`) and shipped as shared libraries on Android and as DLLs on Windows. No GPL-only component is linked: `libx264` exists only behind `-DCLIPFORGE_ALLOW_GPL_ENCODERS=ON`, which no build in this repository sets. |
+| openh264 2.4.1 | Cisco's BSD-licensed H.264 encoder, and the software encoder every build uses today. Cisco's binary distribution carries its own patent-royalty arrangement; a distributor shipping it should read that notice. |
+| libass 0.17.2 (ISC), freetype (FTL), harfbuzz (MIT) | Subtitle shaping and drawing. Permissive licences, linked into the application. |
+| fribidi 1.0.13 (LGPL) | Linked statically into the app library on Android. LGPL static linking needs a relink path or a shared build before any distribution; this is an open item, recorded in `docs/architecture.md`, not resolved. |
 | Codecs | Patent licensing for H.264/AAC is the distributor's responsibility and is not solved by an open-source licence. |
 
 ## 8. Acceptance criteria for this stage
 
-This stage is complete when all of the following are true, and each one is
-either proven by a CI run or reported as failing with its real error:
+The media and export stage is complete when all of the following are true, and
+each one is either proven by a CI run or reported as failing with its real
+error:
 
-1. The engine builds and its tests pass on a plain Linux runner with no Qt.
-   Proof: the `Linux - engine build and tests (no Qt)` job, 5 test executables,
-   812 checks.
-2. The Qt application compiles on Windows against a real Qt 6 installation.
-   Proof: the `Windows - Qt application (MSVC 2022)` job producing `ClipForge.exe`.
-3. An APK is produced for Android arm64-v8a.
-   Proof: the `Android - APK (arm64-v8a)` job and its uploaded artifact.
-4. The repository contains this specification, the architecture document and the
-   project file schema.
-5. Nothing in the repository claims a capability that the criteria above do not
+1. The engine still builds and its tests still pass with no Qt, no FFmpeg and no
+   platform SDK. Proof: the `Linux - engine build and tests (no Qt)` job, 812
+   checks in 5 executables.
+2. A source file is probed through our own demuxer, not a player object. Proof:
+   `clipforge_export probe` prints duration, size, frame rate and codecs.
+3. A clip is cut and exported to an MP4 that opens, with the subtitle burned in.
+   Proof: the `Linux - headless export` job and the Windows export step. ffprobe
+   confirms the container, the duration, an H.264 video stream and an AAC audio
+   stream; a frame is extracted at subtitle time and compared with a reference
+   burn made by ffmpeg's own libass, so a silently unburned subtitle fails.
+4. Cancelling an export leaves no file. Proof: the same job asserts exit code 2
+   and the absence of the output path.
+5. The Android build carries the same media stack. Proof: the `Android - APK`
+   job finds libass, freetype and libavcodec symbols referenced by the app
+   library, finds the arm64 `clipforge_export` binary, and finds the FFmpeg
+   shared libraries inside the APK.
+6. The APK can be installed by a person. Proof: it is zipaligned and signed, the
+   signature is verified, and the file is published as a release asset.
+7. Nothing in the repository claims a capability these criteria do not
    demonstrate.
 
-All three criteria are met, with the run IDs and the errors that had to be fixed
-to get there recorded in `docs/ci-status.md`. Criteria 2 and 3 prove that the
-code compiles and packages; they say nothing about how the application behaves
-when it runs, which is not claimed anywhere.
+Criteria 1 to 6 are met; the run IDs and the errors that had to be fixed are in
+`docs/ci-status.md`. Criteria 3 to 5 prove the code runs and produces a correct
+file on Linux and Windows. They do not prove anything about a phone: no Android
+binary in this project has been executed, and that is stated wherever the
+Android build is mentioned.
 
 ## 9. Open questions
 
 | ID | Question | Why it matters |
 | --- | --- | --- |
 | Q-1 | Does the product need frame-accurate cuts at a project frame rate, or is millisecond editing enough? | It decides whether the model grows a frame rate field, and it changes trim and split behaviour. |
-| Q-2 | Should export use the platform encoder (MediaCodec / Media Foundation) or FFmpeg? | It decides the licence position, the APK size and the quality ceiling. |
+| Q-2 | Should export use the platform encoder (MediaCodec / Media Foundation) or a software encoder? | Partly answered: openh264 on the CPU is what ships, because it builds the same way on both platforms and keeps the licence clean. MediaCodec is the next step for speed on a phone; the measurement that would justify it does not exist yet. |
 | Q-3 | Is the Windows build a real target with its own release, or a development convenience? | It decides how much platform code is worth writing. |
 | Q-4 | Does the editor need to open more than one project at a time? | The document model and the recovery path both assume one. |
