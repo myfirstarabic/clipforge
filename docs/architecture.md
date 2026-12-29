@@ -250,6 +250,20 @@ Two decisions make the output frame-exact:
 Subtitles are drawn at their timeline time, so a cue that crosses a cut is burned
 across it, including over a gap.
 
+### 6.2.1 The mix
+
+Audio does not come from the video segments: every clip on every visible, unmuted
+track is a voice. Each voice is decoded on its own, converted at its own channel
+count (mono stays mono through the converter and is duplicated in the mixer, so a
+mono clip is not quietly 3 dB down), scaled sample by sample by the clip's gain
+and its two fades and by the track's gain, and summed into one stereo stream at
+48 kHz. The sum is clipped at full scale rather than wrapped.
+
+The rule the mixer applies is `cf::clipGainAt()` in the engine: zero outside the
+clip, the clip gain in the middle, a linear ramp through each fade. The engine
+holds it, the tests prove it, and the exporter applies it - there is no second
+copy of the rule in the renderer.
+
 What is still missing from the plan: compositing when two video tracks are both
 visible (the exporter takes the first visible video track), and mixing several
 audio clips. Both need decisions the project has not made, and neither is guessed

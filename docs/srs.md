@@ -173,9 +173,10 @@ export layer is proven by CI on Linux and Windows and only compiled on Android.
 
 | ID | Requirement | Status |
 | --- | --- | --- |
-| FR-A1 | Audio tracks and clips on the timeline. | Built (model only) |
-| FR-A2 | Per-clip gain, fades in and out. | Designed |
-| FR-A3 | Mix several audio clips into one stream for export. | Designed. The export takes the audio of the one clip it exports, decodes it and re-encodes it as AAC; there is no mixing yet. |
+| FR-A1 | Audio tracks and clips on the timeline. | Built, and now heard: the clips on those tracks reach the exported file. |
+| FR-A2 | Per-clip gain, fades in and out. | Built: `Clip::gain`, `fadeInMs` and `fadeOutMs` in the model and in `.cfs` schema 3, applied sample by sample by the mixer. Proven in CI by measuring the amplitude of each tone in the exported file. |
+| FR-A5 | Per-track gain. | Built: `Track::gain`, clamped to `[0, 4]` like the clip gain, multiplied into every clip on the track. |
+| FR-A3 | Mix several audio clips into one stream for export. | Built: every visible, unmuted track's clips are decoded and summed into one stereo stream at 48 kHz, clipped at full scale. Proven in CI by two tones on two tracks, one at half gain, measured out of the exported file. |
 | FR-A4 | Several audio channels inside one clip. | Out of scope for 0.x |
 
 ### 5.8 Effects and transitions (FR-F)
