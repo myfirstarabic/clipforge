@@ -357,7 +357,9 @@ def main():
     ref_b, _ = decode_pcm(args.ffmpeg, tone_files[1])
     ref_a_amp = tone_amplitude(ref_a, ref_rate, TONE_A_HZ, 0.2, 0.6)
     ref_b_amp = tone_amplitude(ref_b, ref_rate, TONE_B_HZ, 0.2, 0.6)
-    check(ref_a_amp > 0.2 and ref_b_amp > 0.2,
+    # ffmpeg's sine is quiet (about -18 dBFS), so the guard only has to prove the
+    # reference was found at all: the comparisons below are ratios against it.
+    check(ref_a_amp > 0.05 and ref_b_amp > 0.05,
           "the source tones measure %.2f and %.2f" % (ref_a_amp, ref_b_amp))
 
     a_alone = tone_amplitude(pcm, rate, TONE_A_HZ, 0.2, 0.6, 2)
