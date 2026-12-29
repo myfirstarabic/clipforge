@@ -180,8 +180,10 @@ probe a file's duration before the clip is created.
 What the interface does today: a track selector, add/remove track, a playhead
 slider, a clip list with trim/split/delete/ripple/move actions, undo and redo,
 a subtitle list with shift/stretch/split/merge/clamp/renumber/export, project
-open and save, and a relink button when media is missing. There is no graphical
-timeline strip yet.
+open and save, a relink button when media is missing, and an export panel with
+size, frame rate, bitrate and a whole-timeline-or-range switch that feeds the
+engine's export plan. There is no graphical timeline strip yet, and none of the
+interface has been seen on a screen: the QML is compiled by CI, not exercised.
 
 ## 6. Media and render pipeline
 
@@ -264,7 +266,18 @@ clip, the clip gain in the middle, a linear ramp through each fade. The engine
 holds it, the tests prove it, and the exporter applies it - there is no second
 copy of the rule in the renderer.
 
-### 6.2.2 Layers
+### 6.2.2 What the export contains
+
+`src/timeline/export_plan.cpp` answers the questions the exporter must not guess:
+the range (whole timeline or `[start, end)`), which visible tracks take part, the
+layer number of each video track, which tracks are audible, and where each piece
+sits inside its clip - so a range that cuts a clip in the middle keeps that clip's
+fades where the user put them. The plan lives with the model, so it is tested
+without a decoder; the exporter only executes it, and the interface and the
+command line both go through it, which is why they cannot disagree about what
+"export the timeline" means.
+
+### 6.2.3 Layers
 
 The video is drawn frame by frame, not segment by segment. Each visible video
 track is a layer, in the order the project stores its tracks: the later track is
