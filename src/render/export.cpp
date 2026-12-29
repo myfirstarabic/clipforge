@@ -402,7 +402,7 @@ ExportResult runExport(ExportSettings s, Session& c, const ExportProgress& progr
                     return fail("cannot allocate the resampled audio buffer");
                 }
                 const int produced = swr_convert(c.swr, planes, converted,
-                                                 reinterpret_cast<const uint8_t**>(c.decoded->data),
+                                                 (const uint8_t**)c.decoded->data,
                                                  c.decoded->nb_samples);
                 int64_t skip = 0;
                 int64_t keep = produced;

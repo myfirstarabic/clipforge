@@ -36,9 +36,9 @@ bool SubtitleRenderer::init(int width, int height, const std::string& assText,
     ass_set_margins(renderer_, 0, 0, 0, 0);
     ass_set_use_margins(renderer_, 0);
     if (fontFile.empty())
-        ass_set_fonts(renderer_, nullptr, "sans-serif", ASS_FONTS_PROVIDER_AUTODETECT, nullptr, 1);
+        ass_set_fonts(renderer_, nullptr, "sans-serif", ASS_FONTPROVIDER_AUTODETECT, nullptr, 1);
     else
-        ass_set_fonts(renderer_, fontFile.c_str(), "sans-serif", ASS_FONTS_PROVIDER_NONE, nullptr, 1);
+        ass_set_fonts(renderer_, fontFile.c_str(), "sans-serif", ASS_FONTPROVIDER_NONE, nullptr, 1);
 
     track_ = ass_read_memory(library_, const_cast<char*>(assText.data()), assText.size(), nullptr);
     if (!track_) {
