@@ -107,9 +107,18 @@ def write_project(path, clip_files):
 def probe(ffprobe, path):
     out = run([ffprobe, "-v", "error", "-show_entries",
                "format=duration,format_name:"
-               "stream=codec_type,codec_name,width,height,r_frame_rate,nb_read_frames",
-               "-count_frames", "-of", "json", path]).stdout
+               "stream=codec_type,codec_name,width,height,r_frame_rate,nb_read_frames,nb_read_packets",
+               "-count_frames", "-count_packets", "-of", "json", path]).stdout
     return json.loads(out)
+
+
+def last_video_pts(ffprobe, path):
+    out = run([ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries",
+               "packet=pts_time", "-of", "csv=p=0", path]).stdout
+    values = [line.strip() for line in out.splitlines() if line.strip() and line.strip() != "N/A"]
+    if not values:
+        raise RuntimeError("no video packets in %s" % path)
+    return float(values[-1])
 
 
 def frame_rgb(ffmpeg, path, seconds):
@@ -202,10 +211,16 @@ def main():
         check(video[0]["codec_name"] == "h264", "video is h264 (%s)" % video[0]["codec_name"])
         check((video[0]["width"], video[0]["height"]) == (WIDTH, HEIGHT),
               "video is %dx%d (%dx%d)" % (WIDTH, HEIGHT, video[0]["width"], video[0]["height"]))
+        # Packets are what the muxer wrote; frames are what the decoder could read
+        # back. A dropped or duplicated frame shows up in the packet count, which
+        # is the number the timeline decided on.
         expected_frames = round(TOTAL_MS * FPS / 1000.0)
-        frames = int(video[0].get("nb_read_frames") or 0)
-        check(frames == expected_frames,
-              "frame count is %d, expected %d" % (frames, expected_frames))
+        packets = int(video[0].get("nb_read_packets") or 0)
+        check(packets == expected_frames,
+              "packet count is %d, expected %d" % (packets, expected_frames))
+        last = last_video_pts(args.ffprobe, output)
+        check(abs(last - (expected_frames - 1) / float(FPS)) <= 0.002,
+              "last frame is at %.3f s, expected %.3f s" % (last, (expected_frames - 1) / float(FPS)))
     if audio:
         check(audio[0]["codec_name"] == "aac", "audio is aac (%s)" % audio[0]["codec_name"])
 
@@ -222,8 +237,11 @@ def main():
         check(near(actual, expected, args.tolerance),
               "%.2f s shows %s: got rgb(%d,%d,%d)" % (seconds, label, *[round(v) for v in actual]))
 
-    # Half a frame either side of every cut: this is what a one-frame slip breaks.
-    half = 0.5 / FPS
+    # One frame either side of every cut: this is what a one-frame slip breaks.
+    # ffmpeg's -ss returns the first frame at or after the timestamp, so the sample
+    # before a cut is taken a whole frame earlier, not half of one.
+    before_gap = 1.0 / FPS
+    after_gap = 0.5 / FPS
     boundaries = [
         (CLIPS[0]["start"] + CLIPS[0]["dur"], RED, BLACK, "red to gap"),
         (CLIPS[1]["start"], BLACK, GREEN, "gap to green"),
@@ -232,14 +250,14 @@ def main():
     ]
     for cut, before, after, label in boundaries:
         cut_s = cut / 1000.0
-        got_before = frame_rgb(args.ffmpeg, output, cut_s - half)
-        got_after = frame_rgb(args.ffmpeg, output, cut_s + half)
+        got_before = frame_rgb(args.ffmpeg, output, cut_s - before_gap)
+        got_after = frame_rgb(args.ffmpeg, output, cut_s + after_gap)
         check(near(got_before, before, args.tolerance),
-              "%.3f s (half a frame before the cut at %d ms) is %s: got rgb(%d,%d,%d)"
-              % (cut_s - half, cut, label.split(" to ")[0], *[round(v) for v in got_before]))
+              "%.3f s (the frame before the cut at %d ms) is %s: got rgb(%d,%d,%d)"
+              % (cut_s - before_gap, cut, label.split(" to ")[0], *[round(v) for v in got_before]))
         check(near(got_after, after, args.tolerance),
-              "%.3f s (half a frame after the cut at %d ms) is %s: got rgb(%d,%d,%d)"
-              % (cut_s + half, cut, label.split(" to ")[1], *[round(v) for v in got_after]))
+              "%.3f s (the frame after the cut at %d ms) is %s: got rgb(%d,%d,%d)"
+              % (cut_s + after_gap, cut, label.split(" to ")[1], *[round(v) for v in got_after]))
 
     # The subtitle crosses two cuts, so it has to be drawn on both sides of them.
     for seconds, label in ((1.8, "before the first cut"), (2.6, "over the gap"), (5.5, "after the second gap")):
