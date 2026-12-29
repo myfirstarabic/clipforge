@@ -9,8 +9,8 @@ Workflow: `.github/workflows/ci.yml`
 
 ## Current state
 
-Last recorded run: [run 52620474999](https://github.com/myfirstarabic/clipforge/actions/runs/52620474999)
-on commit `ec1b110`, 2026-12-29. All four jobs pass.
+Last recorded run: [run 52623337726](https://github.com/myfirstarabic/clipforge/actions/runs/52623337726)
+on commit `92de941`, 2026-12-29. All four jobs pass.
 
 | Job | Result | What it proves |
 | --- | --- | --- |
@@ -76,6 +76,22 @@ ok:   tone A is still at full gain while mixed: 0.12
 ok:   tone B is 0.06, half of its source's 0.12 (clip gain 0.5)
 ok:   tone A inside its fade is 0.03, well under the unfaded level
 ok:   silence after both audio clips end: 0.000
+```
+
+Both jobs, the export settings (the same project at 1280x720/30, and as a
+1.0-3.0 s range):
+
+```
+plan: 0..6400 ms (6400 ms), 25 fps, size from the source
+tracks: 2 video layer(s), 2 audio clip(s) mixed
+ok:   the 720p export is 1280x720
+ok:   the 720p export is 6.40 s long
+ok:   the 720p export has 192 frames at 30 fps, expected 192
+ok:   the cut export is 2.00 s long, expected 2.00
+ok:   the cut export has 50 frames, expected 50
+ok:   cut export at 0.2 s shows the red clip, 200 ms into the export: got rgb(252,0,0)
+ok:   cut export at 1.2 s shows the gap, at 1200 ms into the export: got rgb(0,0,0)
+ok:   cut export at 1.6 s shows the green clip, at 1600 ms into the export: got rgb(0,253,0)
 ```
 
 `tools/timeline_selftest.py` writes that project, runs the exporter and reads the

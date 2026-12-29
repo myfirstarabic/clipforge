@@ -188,11 +188,16 @@ int doTimeline(int argc, char** argv) {
     settings.fontFile = fontFile;
     settings.fontDir = fontDir;
 
-    std::printf("plan: %lld..%lld ms (%lld ms), %d fps%s%s\n",
-                static_cast<long long>(plan.startMs),
-                static_cast<long long>(plan.startMs + plan.durationMs),
-                static_cast<long long>(plan.durationMs), plan.fps,
-                plan.width > 0 ? ", " : "", plan.width > 0 ? "size from the options" : "size from the source");
+    if (plan.width > 0)
+        std::printf("plan: %lld..%lld ms (%lld ms), %d fps, %dx%d\n",
+                    static_cast<long long>(plan.startMs),
+                    static_cast<long long>(plan.startMs + plan.durationMs),
+                    static_cast<long long>(plan.durationMs), plan.fps, plan.width, plan.height);
+    else
+        std::printf("plan: %lld..%lld ms (%lld ms), %d fps, size from the source\n",
+                    static_cast<long long>(plan.startMs),
+                    static_cast<long long>(plan.startMs + plan.durationMs),
+                    static_cast<long long>(plan.durationMs), plan.fps);
 
     int layers = 0;
     for (const cf::PlannedClip& piece : plan.clips) {
