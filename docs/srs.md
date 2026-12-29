@@ -208,7 +208,7 @@ The engine is platform-neutral and is the only part that is proven.
 | NFR-5 | The application works fully offline. | Built at engine level; the app makes no network call. |
 | NFR-6 | No user data leaves the device. No analytics, no crash reporting, no account. | Built by absence |
 | NFR-7 | Arabic renders with a chosen, bundled font so the interface looks the same on every device. | Designed. Today the platform default font is used. |
-| NFR-8 | The APK stays under 60 MB for arm64-v8a. | Not measured. Qt Multimedia and FFmpeg will dominate this. |
+| NFR-8 | The APK stays under 60 MB for arm64-v8a. | Measured on 2026-12-29: the arm64-v8a Release APK is 52,270,590 bytes (49.9 MiB), so the budget holds with Qt and Qt Multimedia in it. FFmpeg is not linked yet and will add to this. |
 | NFR-9 | Text in the repository is UTF-8; the Windows build passes `/utf-8` to MSVC so Arabic string literals survive. | Built |
 
 ## 7. Licensing and compliance
@@ -236,8 +236,10 @@ either proven by a CI run or reported as failing with its real error:
 5. Nothing in the repository claims a capability that the criteria above do not
    demonstrate.
 
-Criteria 1 is met. Criteria 2 and 3 are what the first CI run is for; their
-result is recorded in `docs/ci-status.md`.
+All three criteria are met, with the run IDs and the errors that had to be fixed
+to get there recorded in `docs/ci-status.md`. Criteria 2 and 3 prove that the
+code compiles and packages; they say nothing about how the application behaves
+when it runs, which is not claimed anywhere.
 
 ## 9. Open questions
 

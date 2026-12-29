@@ -329,7 +329,7 @@ What the tests do **not** cover, and nothing else does yet:
 | --- | --- | --- |
 | Qt licence (LGPLv3) on a closed store app | Distribution obligation | Ship Qt as shared libraries (default), document the replacement path, or buy a commercial licence before release |
 | FFmpeg licence and codec patents | Cannot ship a GPL build; H.264/AAC patent fees are the distributor's | Prefer platform encoders; keep the build LGPL; decide before writing the encoder |
-| APK size with Qt + FFmpeg | NFR-8 may be missed | arm64 only, shared Qt, trimmed FFmpeg build, measure early |
+| APK size with Qt + FFmpeg | NFR-8 may be missed | arm64 only, shared Qt, trimmed FFmpeg build, measure early. First measurement: 49.9 MiB without FFmpeg |
 | Qt shell never run on a device | Interface bugs found late | Next stage starts by installing the CI APK on a phone |
 | Android storage rules change per API level | Import breaks on new devices | Keep the copy-into-app-folder path as the fallback; add a descriptor layer for large files |
 | Two Qt versions pinned (desktop 6.8.3, Android 6.7.3) | Divergence | Both are built on every push, so divergence fails CI immediately |
