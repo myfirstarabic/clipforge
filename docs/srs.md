@@ -158,9 +158,10 @@ export layer is proven by CI on Linux and Windows and only compiled on Android.
 
 | ID | Requirement | Status |
 | --- | --- | --- |
-| FR-E1 | Export the timeline to a video file with the clips in order and the gaps and cuts preserved. | Built for one video track: `exportTimeline` walks the track's clips in order and fills the space between them. Proven in CI on Linux and Windows by a project with three clips, two gaps, and a colour check one frame either side of every cut. Compositing several video tracks is Designed. |
+| FR-E1 | Export the timeline to a video file with the clips in order and the gaps and cuts preserved. | Built: `exportTimeline` walks the timeline frame by frame, fills the gaps, and composites every visible video track. Proven in CI on Linux and Windows by a project with three clips, two gaps, a second video track on top, and a colour check one frame either side of every cut. |
 | FR-E9 | A gap in the timeline exports as black frames and silence of the right length. | Built and proven: the frame inside each gap is black, and the total duration matches the timeline to the frame. |
 | FR-E10 | The exported frame numbering follows the timeline, not the encoder's own counter. | Built: the exporter overrides every packet's timestamp with the frame index it sent, because openh264 numbers packets itself. |
+| FR-E11 | Two visible video tracks composite with a rule the user can see. | Built: the later track in the project's track list is drawn on top, and a lower track shows through wherever the higher one has no clip. No blending and no per-clip opacity. Proven in CI: 5.5 s is the upper track's picture, 6.2 s is the lower one again. |
 | FR-E2 | Burn the subtitle document into the exported video. | Built and run in CI on Linux and Windows: libass draws the cues into every frame before encoding, and CI extracts a frame at subtitle time and fails if the pixels did not change. |
 | FR-E3 | Export subtitles as a sidecar SRT or ASS file. | Built |
 | FR-E4 | Choose resolution, bitrate, frame rate and codec at export. | Built for resolution, frame rate, video bitrate and audio bitrate (CLI flags and `ExportSettings`). The codec is fixed to H.264 in MP4, and the interface exposes none of these settings yet. |

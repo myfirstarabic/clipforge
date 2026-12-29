@@ -264,10 +264,19 @@ clip, the clip gain in the middle, a linear ramp through each fade. The engine
 holds it, the tests prove it, and the exporter applies it - there is no second
 copy of the rule in the renderer.
 
-What is still missing from the plan: compositing when two video tracks are both
-visible (the exporter takes the first visible video track), and mixing several
-audio clips. Both need decisions the project has not made, and neither is guessed
-at.
+### 6.2.2 Layers
+
+The video is drawn frame by frame, not segment by segment. Each visible video
+track is a layer, in the order the project stores its tracks: the later track is
+higher and covers a lower one wherever it has a picture. Where the higher track
+has no clip, the lower one shows through. That is the whole rule - no blending, no
+per-clip opacity, no hidden priority - and it is the same order the user sees in
+the timeline.
+
+Each layer keeps its own decoder, its own scaled picture and one frame of
+lookahead, so a decoded frame is never thrown away between output frames and a
+layer that is idle costs nothing. A layer reopens its file only when the timeline
+moves into a different clip.
 
 ### 6.3 Encoder and licence position
 

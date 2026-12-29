@@ -9,8 +9,8 @@ Workflow: `.github/workflows/ci.yml`
 
 ## Current state
 
-Last recorded run: [run 52618137813](https://github.com/myfirstarabic/clipforge/actions/runs/52618137813)
-on commit `ccbe1c6`, 2026-12-29. All four jobs pass.
+Last recorded run: [run 52620474999](https://github.com/myfirstarabic/clipforge/actions/runs/52620474999)
+on commit `ec1b110`, 2026-12-29. All four jobs pass.
 
 | Job | Result | What it proves |
 | --- | --- | --- |
@@ -43,12 +43,15 @@ PASS: MP4 2.00s, h264 640x360, audio aac, subtitle burned in
 Both jobs, the timeline export (identical results on Linux and MSVC):
 
 ```
-track: V1 (3 clips, 6400 ms)
-segment: work/timeline/red.mp4 at 0 ms for 2000 ms from 0 ms
+tracks: 2 visible video track(s), 4 clip(s), 6400 ms
+layer 0: V1
+layer 1: V2
+segment: layer 0 .../red.mp4 at 0 ms for 2000 ms from 0 ms
 gap: 2000..2400 ms
-segment: work/timeline/green.mp4 at 2400 ms for 2000 ms from 400 ms
+segment: layer 0 .../green.mp4 at 2400 ms for 2000 ms from 400 ms
 gap: 4400..4900 ms
-segment: work/timeline/blue.mp4 at 4900 ms for 1500 ms from 0 ms
+segment: layer 0 .../blue.mp4 at 4900 ms for 1500 ms from 0 ms
+segment: layer 1 .../green.mp4 at 5000 ms for 1000 ms from 0 ms
 ok:   duration is 6.40 s, expected 6.40 s
 ok:   packet count is 160, expected 160
 ok:   last frame is at 6.360 s, expected 6.360 s
@@ -57,6 +60,8 @@ ok:   2.020 s (the frame after the cut at 2000 ms) is gap: got rgb(0,0,0)
 ok:   2.360 s (the frame before the cut at 2400 ms) is gap: got rgb(0,0,0)
 ok:   2.420 s (the frame after the cut at 2400 ms) is green: got rgb(0,253,0)
 ok:   subtitle band at 1.80 s (before the first cut) peaks at 255
+ok:   5.50 s shows the overlay clip on the upper video track: got rgb(0,253,0)
+ok:   6.20 s shows blue again after the overlay ends: got rgb(0,0,252)
 ok:   subtitle band at 2.60 s (over the gap) peaks at 255
 ```
 
@@ -310,9 +315,9 @@ publishes it as a release asset.
 - **No UI test exists.** The QML is compiled, not exercised.
 - **No performance numbers.** NFR-3 (200 clips + 500 cues under 200 ms) is
   unmeasured, and no export speed figure exists on any platform.
-- **One video track per export.** The exporter takes the first visible video
-  track: several clips in order and the gaps between them are built and proven,
-  but compositing two tracks that are both visible is not.
+- **Compositing is layering, not blending.** Two visible video tracks composite
+  by track order with full opacity; there are no blend modes, no per-clip
+  opacity and no transitions between clips.
 - **No audio beyond gain and fades.** Clips and tracks have a gain and two fades
   and are mixed; there is no compressor, no EQ, no per-clip pan.
 - **MediaCodec is wired, never executed.** The Android FFmpeg carries
