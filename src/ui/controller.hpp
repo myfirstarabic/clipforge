@@ -1,0 +1,320 @@
+#pragma once
+// ClipForge Studio - Qt/QML shell (engine 0.2)
+//
+// This file is the only place where Qt meets the engine. It does no editing
+// logic of its own: every operation below is one call into cf::Project, so the
+// behaviour is the same as the tested engine. It is compiled only on a machine
+// with a Qt 6.5+ kit; the engine and its tests build without Qt.
+#include <QDateTime>
+#include <QDir>
+#include <QDirIterator>
+#include <QFile>
+#include <QFileInfo>
+#include <QObject>
+#include <QStandardPaths>
+#include <QString>
+#include <QUrl>
+#include <QVariant>
+#include <QVariantList>
+#include <QVariantMap>
+#include <vector>
+
+#include "../project/cfs.hpp"
+
+class Controller : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QVariantList clips READ clips NOTIFY changed)
+    Q_PROPERTY(QVariantList tracks READ tracks NOTIFY changed)
+    Q_PROPERTY(QVariantList subtitles READ subtitles NOTIFY changed)
+    Q_PROPERTY(qint64 playhead READ playhead NOTIFY changed)
+    Q_PROPERTY(qint64 duration READ duration NOTIFY changed)
+    Q_PROPERTY(int currentTrack READ currentTrack WRITE setCurrentTrack NOTIFY changed)
+    Q_PROPERTY(bool canUndo READ canUndo NOTIFY changed)
+    Q_PROPERTY(bool canRedo READ canRedo NOTIFY changed)
+    Q_PROPERTY(QString undoLabel READ undoLabel NOTIFY changed)
+    Q_PROPERTY(QString redoLabel READ redoLabel NOTIFY changed)
+    Q_PROPERTY(QString message READ message NOTIFY changed)
+    Q_PROPERTY(QString projectPath READ projectPath NOTIFY changed)
+    Q_PROPERTY(QVariantList missingMedia READ missingMedia NOTIFY changed)
+
+public:
+    explicit Controller(QObject* parent = nullptr) : QObject(parent) {
+        root_ = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+        QDir().mkpath(root_);
+        QDir().mkpath(root_ + "/media");
+        project_.path = root_ + "/project.cfs";
+        loadOrRecover();
+    }
+
+    // ---- model snapshots for QML -----------------------------------------
+    QVariantList clips() const {
+        QVariantList out;
+        for (const auto& c : project_.timeline.clips()) {
+            QVariantMap m;
+            m["id"] = c.id;
+            m["track"] = c.track;
+            m["start"] = qint64(c.start);
+            m["inPoint"] = qint64(c.in);
+            m["dur"] = qint64(c.dur);
+            m["source"] = QString::fromStdString(c.source);
+            m["name"] = QString::fromStdString(c.name);
+            out << m;
+        }
+        return out;
+    }
+    QVariantList tracks() const {
+        QVariantList out;
+        for (const auto& t : project_.timeline.tracks()) {
+            QVariantMap m;
+            m["id"] = t.id;
+            m["kind"] = QString::fromLatin1(cf::trackKindName(t.kind));
+            m["name"] = QString::fromStdString(t.name);
+            m["locked"] = t.locked;
+            m["muted"] = t.muted;
+            m["visible"] = t.visible;
+            out << m;
+        }
+        return out;
+    }
+    QVariantList subtitles() const {
+        QVariantList out;
+        for (const auto& c : project_.subtitles.cues()) {
+            QVariantMap m;
+            m["index"] = c.index;
+            m["start"] = qint64(c.start);
+            m["end"] = qint64(c.end);
+            m["text"] = QString::fromStdString(c.text);
+            m["style"] = QString::fromStdString(c.style);
+            m["rtl"] = cf::hasRtl(c.text);
+            out << m;
+        }
+        return out;
+    }
+    QVariantList missingMedia() const {
+        QVariantList out;
+        for (const auto& m : project_.missingMedia()) {
+            QVariantMap v;
+            v["source"] = QString::fromStdString(m.source);
+            v["resolved"] = QString::fromStdString(m.resolved);
+            v["clips"] = m.clipCount;
+            out << v;
+        }
+        return out;
+    }
+    qint64 playhead() const { return qint64(project_.timeline.playhead()); }
+    qint64 duration() const { return qint64(project_.timeline.duration()); }
+    int currentTrack() const { return currentTrack_; }
+    void setCurrentTrack(int id) {
+        if (id == currentTrack_) return;
+        currentTrack_ = id;
+        emit changed();
+    }
+    bool canUndo() const { return project_.history().canUndo(); }
+    bool canRedo() const { return project_.history().canRedo(); }
+    QString undoLabel() const { return QString::fromStdString(project_.history().undoLabel()); }
+    QString redoLabel() const { return QString::fromStdString(project_.history().redoLabel()); }
+    QString message() const { return message_; }
+    QString projectPath() const { return QString::fromStdString(project_.path); }
+
+    // ---- media ------------------------------------------------------------
+    // Copies a picked file into the app's media folder and returns the path
+    // relative to the project, so the project stays self-contained.
+    Q_INVOKABLE QString importMedia(const QUrl& url) {
+        const QString src = url.isLocalFile() ? url.toLocalFile() : url.toString();
+        QFileInfo info(src);
+        if (!info.exists()) {
+            fail("الملف غير موجود");
+            return QString();
+        }
+        const QString dest = root_ + "/media/" + info.fileName();
+        if (info.absoluteFilePath() != dest && !QFile::exists(dest) && !QFile::copy(src, dest)) {
+            fail("تعذّر نسخ الملف");
+            return QString();
+        }
+        return "media/" + info.fileName();
+    }
+
+    // A playable URL for a media path stored in the project.
+    Q_INVOKABLE QUrl mediaUrl(const QString& source) const {
+        return QUrl::fromLocalFile(QString::fromStdString(project_.resolve(source.toStdString())));
+    }
+
+    Q_INVOKABLE void addVideo(const QUrl& url, qint64 durationMs) {
+        const QString rel = importMedia(url);
+        if (rel.isEmpty()) return;
+        int track = currentTrack_;
+        if (track <= 0 && !project_.timeline.tracks().empty())
+            track = project_.timeline.tracks().front().id;
+        const int id = project_.timeline.appendClip(
+            track, rel.toStdString(), qint64(durationMs), QFileInfo(rel).baseName().toStdString());
+        if (id == 0) return fail("تعذّرت الإضافة");
+        done("تمت إضافة المقطع");
+    }
+
+    Q_INVOKABLE void addTrack(const QString& kind) {
+        cf::TrackKind k = cf::TrackKind::Video;
+        cf::trackKindFromName(kind.toStdString(), k);
+        const int id = project_.timeline.addTrack(k);
+        if (id) currentTrack_ = id;
+        done("تمت إضافة مسار");
+    }
+
+    Q_INVOKABLE void removeTrack(int id) {
+        done(project_.timeline.removeTrack(id) ? "تم حذف المسار" : "تعذّر حذف المسار");
+    }
+
+    Q_INVOKABLE void toggleTrackLock(int id) {
+        const cf::Track* t = project_.timeline.track(id);
+        if (!t) return;
+        const bool wasLocked = t->locked;
+        project_.timeline.setTrackLocked(id, !wasLocked);
+        done(wasLocked ? "تم فتح المسار" : "تم قفل المسار");
+    }
+
+    // ---- clip edits -------------------------------------------------------
+    Q_INVOKABLE void splitClip(int id, qint64 at) {
+        done(project_.timeline.splitClip(id, qint64(at)) ? "تم التقسيم" : "حرّك المؤشر داخل المقطع");
+    }
+    Q_INVOKABLE void splitAtPlayhead() {
+        const int n = project_.timeline.splitAtPlayhead();
+        done(n > 0 ? QString("تم تقسيم %1 مقطع").arg(n) : "لا شيء عند المؤشر");
+    }
+    Q_INVOKABLE void removeClip(int id) {
+        done(project_.timeline.removeClip(id) ? "تم الحذف" : "تعذّر الحذف");
+    }
+    Q_INVOKABLE void rippleDelete(int id) {
+        done(project_.timeline.rippleDelete(id) ? "تم الحذف وإغلاق الفجوة" : "تعذّر الحذف");
+    }
+    Q_INVOKABLE void moveClip(int id, qint64 newStart) {
+        done(project_.timeline.moveClip(id, qint64(newStart)) ? "تم النقل" : "المكان مشغول");
+    }
+    Q_INVOKABLE void trimStart(int id, qint64 newStart) {
+        done(project_.timeline.trimStart(id, qint64(newStart)) ? "تم القص" : "قص غير صالح");
+    }
+    Q_INVOKABLE void trimEnd(int id, qint64 newEnd) {
+        done(project_.timeline.trimEnd(id, qint64(newEnd)) ? "تم القص" : "قص غير صالح");
+    }
+    // Rounds a time to the nearest clip edge, the playhead or a mark.
+    Q_INVOKABLE qint64 snapTime(qint64 t) const {
+        cf::SnapOptions o;
+        return qint64(project_.timeline.snap(qint64(t), o));
+    }
+    Q_INVOKABLE void setPlayhead(qint64 t) {
+        if (project_.timeline.setPlayhead(qint64(t))) touch();
+    }
+
+    // ---- subtitles --------------------------------------------------------
+    Q_INVOKABLE void importSubtitles(const QUrl& url) {
+        const QString src = url.isLocalFile() ? url.toLocalFile() : url.toString();
+        QFile f(src);
+        if (!f.open(QIODevice::ReadOnly)) return fail("تعذّر قراءة الملف");
+        const QByteArray data = f.readAll();
+        std::string err;
+        if (!project_.subtitles.loadText(std::string(data.constData(), size_t(data.size())), &err))
+            return fail(QString::fromStdString(err));
+        const QString rel = importMedia(url);
+        project_.subtitleSource = rel.toStdString();
+        done(QString("تم استيراد %1 ترجمة").arg(qulonglong(project_.subtitles.size())));
+    }
+    Q_INVOKABLE void exportSubtitles(const QUrl& url) {
+        const QString path = url.isLocalFile() ? url.toLocalFile() : url.toString();
+        const bool ass = path.endsWith(".ass", Qt::CaseInsensitive) ||
+                         path.endsWith(".ssa", Qt::CaseInsensitive);
+        const std::string text = project_.subtitles.textAs(
+            ass ? cf::SubtitleList::Format::Ass : cf::SubtitleList::Format::Srt);
+        std::string err;
+        if (!cf::writeFileAtomic(path.toStdString(), text, &err))
+            return fail(QString::fromStdString(err));
+        done("تم التصدير");
+    }
+    Q_INVOKABLE void shiftSubtitles(qint64 ms) {
+        done(project_.subtitles.shift(qint64(ms)) ? "تمت إزاحة الترجمة" : "لم تتغير الترجمة");
+    }
+    Q_INVOKABLE void stretchSubtitles(qint64 ms) {
+        done(project_.subtitles.stretch(qint64(ms)) ? "تم تمديد الترجمة" : "لم تتغير الترجمة");
+    }
+    Q_INVOKABLE void splitSubtitlesAtPlayhead() {
+        const int n = project_.subtitles.splitAt(project_.timeline.playhead());
+        done(n > 0 ? QString("تم تقسيم %1 ترجمة").arg(n) : "لا ترجمة عند المؤشر");
+    }
+    Q_INVOKABLE void mergeSubtitles(qint64 maxGapMs) {
+        const int n = project_.subtitles.mergeAdjacent(qint64(maxGapMs));
+        done(n > 0 ? QString("تم دمج %1").arg(n) : "لا شيء لدمجه");
+    }
+    Q_INVOKABLE void clampSubtitles(qint64 from, qint64 to) {
+        const int n = project_.subtitles.clampRange(qint64(from), qint64(to));
+        done(n > 0 ? QString("تم تقييد %1 ترجمة").arg(n) : "لا شيء خارج النطاق");
+    }
+    Q_INVOKABLE void renumberSubtitles() {
+        done(project_.subtitles.renumber() ? "تمت إعادة الترقيم" : "الترقيم سليم");
+    }
+    Q_INVOKABLE void deleteSubtitle(int index) {
+        done(project_.subtitles.removeCue(std::size_t(index)) ? "تم حذف الترجمة" : "تعذّر الحذف");
+    }
+    Q_INVOKABLE QString subtitleAt(qint64 ms) const {
+        return QString::fromStdString(project_.subtitles.textAtTime(qint64(ms)));
+    }
+
+    // ---- project ----------------------------------------------------------
+    Q_INVOKABLE void saveProject(const QUrl& url) {
+        const QString path = url.isLocalFile() ? url.toLocalFile() : url.toString();
+        std::string err;
+        if (!project_.save(path.toStdString(), &err))
+            return fail(QString::fromStdString(err));
+        done("تم الحفظ");
+    }
+    Q_INVOKABLE void openProject(const QUrl& url) {
+        const QString path = url.isLocalFile() ? url.toLocalFile() : url.toString();
+        std::string err;
+        if (!project_.load(path.toStdString(), &err))
+            return fail(QString::fromStdString(err));
+        currentTrack_ = project_.timeline.tracks().empty() ? 0 : project_.timeline.tracks().front().id;
+        done("تم فتح المشروع");
+    }
+    Q_INVOKABLE void relinkMissing() {
+        const QString mediaDir = root_ + "/media";
+        std::vector<std::string> pool;
+        QDirIterator it(mediaDir, QDir::Files, QDirIterator::Subdirectories);
+        while (it.hasNext()) pool.push_back(it.next().toStdString());
+        const int n = project_.relinkByBasename(pool);
+        done(n > 0 ? QString("تم ربط %1 ملف").arg(n) : "لم أجد بديلاً واضحاً");
+    }
+    Q_INVOKABLE void undo() {
+        done(project_.undo() ? "تراجع" : "لا شيء للتراجع");
+    }
+    Q_INVOKABLE void redo() {
+        done(project_.redo() ? "إعادة" : "لا شيء للإعادة");
+    }
+
+signals:
+    void changed();
+
+private:
+    void loadOrRecover() {
+        std::string source;
+        std::string err;
+        if (cf::Project::recover(project_.path, project_, &source, &err)) {
+            const QString from = QString::fromStdString(source);
+            message_ = from.endsWith(".autosave") ? "تمت استعادة آخر نسخة تلقائية"
+                                                  : "تمت استعادة آخر مشروع";
+        } else {
+            message_ = err.empty() ? QString("مشروع جديد") : QString::fromStdString(err);
+        }
+        currentTrack_ = project_.timeline.tracks().empty() ? 0 : project_.timeline.tracks().front().id;
+    }
+    void touch() { emit changed(); }
+    void done(const QString& m) {
+        message_ = m;
+        if (!project_.path.empty()) project_.writeAutosave();
+        emit changed();
+    }
+    void fail(const QString& m) {
+        message_ = m;
+        emit changed();
+    }
+
+    cf::Project project_;
+    QString root_;
+    QString message_;
+    int currentTrack_ = 0;
+};

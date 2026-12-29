@@ -1,0 +1,163 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  # Pinned on purpose: a moving "latest" hides the moment a Qt upgrade breaks
+  # the build. Desktop and Android pins are separate because the Android
+  # binaries published to the Qt online repository stop at 6.7.x, while the
+  # Windows desktop binaries are available for 6.8.x.
+  QT_DESKTOP_VERSION: '6.8.3'
+  QT_ANDROID_VERSION: '6.7.3'
+  QT_ANDROID_ARCH: 'android_arm64_v8a'
+  ANDROID_NDK_VERSION: '26.1.10909125'
+
+jobs:
+  # -------------------------------------------------------------------------
+  # 1. The engine on a plain Linux runner: no Qt, no FFmpeg, no Android SDK.
+  #    If this job is green, the engine builds and every engine test passes
+  #    with nothing but a C++17 compiler and CMake.
+  # -------------------------------------------------------------------------
+  linux-engine:
+    name: Linux - engine build and tests (no Qt)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          cmake --version
+          g++ --version
+          nproc
+
+      - name: Check that the engine sources include no Qt or FFmpeg header
+        run: |
+          if grep -rn -E '#include[[:space:]]*[<"](Q[A-Za-z]+|Qt[A-Za-z]*/|libav|libsw)' \
+               src/core src/timeline src/project src/subtitles; then
+            echo "::error::engine source pulled in a Qt or FFmpeg header"
+            exit 1
+          fi
+          echo "engine sources are free of Qt and FFmpeg headers"
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCLIPFORGE_BUILD_APP=OFF
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Smoke-test the command line tool
+        run: |
+          printf '1\n00:00:00,000 --> 00:00:01,500\nhello\n\n' > /tmp/demo.srt
+          ./build/clipforge_cli srt-info /tmp/demo.srt
+
+  # -------------------------------------------------------------------------
+  # 2. The Qt application on Windows. Qt is installed with aqtinstall, which is
+  #    the command line front end of the official Qt installer. This job also
+  #    runs the engine tests on MSVC, so the engine is proven on a second
+  #    compiler.
+  # -------------------------------------------------------------------------
+  windows-qt-app:
+    name: Windows - Qt application (MSVC 2022)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Qt ${{ env.QT_DESKTOP_VERSION }} with aqtinstall
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip aqtinstall
+          python -m aqt install-qt windows desktop $env:QT_DESKTOP_VERSION win64_msvc2022_64 `
+            -m qtmultimedia --outputdir C:\Qt
+
+      - name: Configure
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+            -DCMAKE_PREFIX_PATH="C:\Qt\$env:QT_DESKTOP_VERSION\msvc2022_64" `
+            -DCLIPFORGE_BUILD_TESTS=ON
+
+      - name: Build
+        shell: pwsh
+        run: cmake --build build --config Debug --parallel
+
+      - name: Run engine tests on MSVC
+        shell: pwsh
+        run: ctest --test-dir build -C Debug --output-on-failure
+
+      - name: Check the Qt application was produced
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path build -Recurse -Filter ClipForge.exe | Select-Object -First 1
+          if (-not $exe) { Write-Error "ClipForge.exe was not produced"; exit 1 }
+          Write-Host "Built: $($exe.FullName)"
+
+  # -------------------------------------------------------------------------
+  # 3. The Android APK. Qt for Android plus the NDK, built on a Linux runner.
+  #    This is the job that has never been able to succeed before: the code has
+  #    never been through an Android toolchain.
+  # -------------------------------------------------------------------------
+  android-apk:
+    name: Android - APK (arm64-v8a)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install host Qt and Android Qt with aqtinstall
+        run: |
+          python -m pip install --upgrade pip aqtinstall
+          python -m aqt install-qt linux desktop $QT_ANDROID_VERSION linux_gcc_64 \
+            --outputdir "$HOME/Qt"
+          python -m aqt install-qt linux android $QT_ANDROID_VERSION $QT_ANDROID_ARCH \
+            -m qtmultimedia --outputdir "$HOME/Qt"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK platform, build tools and NDK
+        run: |
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0" \
+            "ndk;$ANDROID_NDK_VERSION"
+
+      - name: Configure for Android
+        run: |
+          cmake -S . -B build-android -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$HOME/Qt/$QT_ANDROID_VERSION/$QT_ANDROID_ARCH/lib/cmake/Qt6/qt.toolchain.cmake" \
+            -DQT_HOST_PATH="$HOME/Qt/$QT_ANDROID_VERSION/gcc_64" \
+            -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
+            -DANDROID_NDK_ROOT="$ANDROID_NDK_ROOT" \
+            -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build the APK
+        run: cmake --build build-android --parallel
+
+      - name: List what was produced
+        run: find build-android -name '*.apk' -o -name '*.so' | sort
+
+      - name: Upload the APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: clipforge-apk
+          path: build-android/**/*.apk
+          if-no-files-found: error
