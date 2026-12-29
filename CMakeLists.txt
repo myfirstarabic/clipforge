@@ -127,7 +127,10 @@ if(CLIPFORGE_BUILD_APP)
     qt_add_qml_module(ClipForge
       URI ClipForge
       VERSION 1.0
-      QML_FILES src/ui/Main.qml)
+      QML_FILES src/ui/Main.qml
+      RESOURCES
+        assets/fonts/DejaVuSans.ttf
+        assets/fonts/NotoSansArabic-Regular.ttf)
     target_link_libraries(ClipForge PRIVATE
       Qt6::Quick Qt6::QuickControls2 Qt6::Multimedia clipforge_engine)
     if(TARGET clipforge_media)

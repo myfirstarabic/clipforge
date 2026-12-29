@@ -17,6 +17,7 @@
 #include <QVariant>
 #include <QVariantList>
 #include <QVariantMap>
+#include <algorithm>
 #include <atomic>
 #include <thread>
 #include <vector>
@@ -173,7 +174,14 @@ public:
             cf::SubtitleList subs;
             subs.replaceAll(project_.subtitles.cues());
             subs.shift(-clip->in);
-            settings.assText = subs.textAsWithFont(cf::SubtitleList::Format::Ass, "sans-serif");
+            // Pick the bundled font that can actually draw these cues: Arabic
+            // needs Noto Sans Arabic, Latin is fine with DejaVu. Android has no
+            // fontconfig, so the font has to come from the bundled assets.
+            const bool rtl = std::any_of(subs.cues().begin(), subs.cues().end(),
+                                         [](const cf::Cue& cue) { return cf::hasRtl(cue.text); });
+            settings.assText = subs.textAsWithFont(cf::SubtitleList::Format::Ass,
+                                                   rtl ? "Noto Sans Arabic" : "DejaVu Sans");
+            settings.fontDir = bundledFontDir();
         }
 
         exporting_ = true;
@@ -210,6 +218,29 @@ public:
     }
 
     Q_INVOKABLE void cancelExport() { cancelExport_ = true; }
+
+#ifdef CLIPFORGE_WITH_EXPORT
+    // libass needs a directory of real font files on a platform without
+    // fontconfig (Android). The fonts ship inside the binary as Qt resources, so
+    // they are copied out once into the cache and that directory is handed over.
+    QString bundledFontDir() {
+        static QString cached;
+        if (!cached.isEmpty()) return cached;
+        const QString dir =
+            QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/fonts";
+        QDir().mkpath(dir);
+        const QStringList names{QStringLiteral("DejaVuSans.ttf"),
+                                QStringLiteral("NotoSansArabic-Regular.ttf")};
+        for (const QString& name : names) {
+            const QString dest = dir + "/" + name;
+            if (QFile::exists(dest)) continue;
+            const QString source = QStringLiteral(":/qt/qml/ClipForge/assets/fonts/") + name;
+            if (!QFile::copy(source, dest)) message_ = QString("تعذّر تجهيز الخط: %1").arg(name);
+        }
+        cached = dir;
+        return cached;
+    }
+#endif
 
     // ---- media ------------------------------------------------------------
     // Copies a picked file into the app's media folder and returns the path
