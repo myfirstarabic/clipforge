@@ -9,15 +9,15 @@ Workflow: `.github/workflows/ci.yml`
 
 ## Current state
 
-Last recorded run: [run 52593396174](https://github.com/myfirstarabic/clipforge/actions/runs/52593396174)
-on commit `b7ea3d1`, 2026-12-29. All four jobs pass.
+Last recorded run: [run 52603117948](https://github.com/myfirstarabic/clipforge/actions/runs/52603117948)
+on commit `056903f`, 2026-12-29. All four jobs pass.
 
 | Job | Result | What it proves |
 | --- | --- | --- |
 | `Linux - engine build and tests (no Qt)` | **pass** | g++ and CMake build the engine, all 812 checks pass in 5 executables, and a grep fails the job if an engine source includes a Qt or FFmpeg header |
 | `Linux - headless export (FFmpeg + libass)` | **pass** | An LGPL FFmpeg is built from source, a test clip is probed and exported with a burned subtitle, the MP4 is checked with ffprobe and against a reference burn, and a cancelled export exits 2 and leaves no file |
-| `Windows - Qt application (MSVC 2022)` | **pass** | Qt 6.8.3 through `aqtinstall`, MSVC builds the app, the engine tests pass on a second compiler, and `clipforge_export.exe` exports and verifies a real MP4 |
-| `Android - APK (arm64-v8a)` | **pass** | The media stack is cross-compiled for arm64, the APK is built, the media symbols and FFmpeg libraries are found inside it, and the APK is signed, verified and published as a release asset |
+| `Windows - Qt application (MSVC 2022)` | **pass** | Qt 6.8.3 through `aqtinstall`, MSVC builds the app, the engine tests pass on a second compiler, `clipforge_export.exe` exports and verifies a real MP4, and a staged folder runs that export with nothing but Windows on `PATH` |
+| `Android - APK (arm64-v8a)` | **pass** | The media stack is cross-compiled for arm64, the APK is built, the media symbols and FFmpeg libraries are found inside it, its libavcodec is checked for the MediaCodec encoder, and the APK is signed, verified and published as a release asset |
 
 ### The proof lines
 
@@ -40,9 +40,23 @@ subtitle band: source avg 30.0 max 30 -> export avg 30.7 max 239
 PASS: MP4 2.00s, h264 640x360, audio aac, subtitle burned in
 ```
 
+Windows job, the staged folder:
+
+```
+folder: 1384 files, 304.2 MiB
+the staged folder exports on its own
+PASS: MP4 2.00s, h264 640x360, audio aac, subtitle burned in
+```
+
+The folder is the `clipforge-windows-folder` artifact: `windeployqt`'s Qt DLLs and
+QML imports, the FFmpeg DLLs, libass and its dependencies, `vc_redist.x64.exe`,
+and the two executables. The export above ran with `PATH` reduced to
+`SystemRoot`, so every DLL it loaded came from next to the exe.
+
 Android job:
 
 ```
+encoder: h264_mediacodec is inside libavcodec
 referenced: ass_render_frame
 referenced: FT_Init_FreeType
 referenced: avcodec_send_frame
@@ -178,6 +192,27 @@ source for arm64-v8a, and each of these was a real problem:
   accepts (`6f8cdbd`);
 - the ARM libraries had to be stripped with `llvm-strip` (`118ca42`).
 
+**Run `52595405044`, the staged Windows export failed at the verification.**
+The export itself worked ("ok: work\staged.mp4", 50 frames, aac); the check that
+followed died because `verify_export.py` calls `ffprobe` from `PATH` and the step
+had deliberately emptied `PATH`:
+```
+FileNotFoundError: [WinError 2] The system cannot find the file specified
+```
+Fixed in `d6f0ab3`: the check takes `--ffprobe` and `--ffmpeg`, and the job points
+them at the FFmpeg it installed.
+
+**Run `52599985314`, Windows `Build`:**
+```
+src/render/export.cpp(56): error C2039: 'pix_fmts': is not a member of 'AVCodec'
+```
+The MediaCodec work first checked `AVCodec::pix_fmts` to see whether an encoder
+takes planar frames. That field existed in FFmpeg 6 (Linux CI, Android) and was
+removed in FFmpeg 7, which is what the Windows build downloads - so the same
+source compiled in three jobs and failed in one. Fixed in `056903f` by asking the
+*opened* encoder context for its pixel format instead, which every version
+answers.
+
 **The APK was not installable until `b7ea3d1`.** `androiddeployqt` emits
 `android-build-release-unsigned.apk`; the artifact uploaded before this commit
 could not be installed on any device. The job now zipaligns, signs with a
@@ -196,9 +231,13 @@ publishes it as a release asset.
   unmeasured, and no export speed figure exists on any platform.
 - **One clip per export.** The export takes a single clip's source range; a
   multi-clip timeline export with gaps and audio mixing is not built.
-- **No hardware encoder.** Every platform encodes H.264 with openh264 on the
-  CPU. MediaCodec and Media Foundation are not wired.
-- **No Windows distributable folder.** The CI executable runs only because the
-  job puts the FFmpeg and libass DLL directories on `PATH`; nothing copies them
-  next to the exe yet.
+- **MediaCodec is wired, never executed.** The Android FFmpeg carries
+  `h264_mediacodec`, the export asks for it first, and CI proves the encoder is
+  inside the APK's libavcodec. No Android binary has run, so whether a device
+  accepts it, and how fast it is, is unknown. Media Foundation on Windows is not
+  wired at all.
+- **The Windows folder carries two FFmpeg generations.** avcodec-63 from the
+  LGPL build and avcodec-61 pulled in by vcpkg's libass; 304 MiB unpacked, much
+  of it `opengl32sw.dll`, `vc_redist.x64.exe` and that duplication. It runs, and
+  the duplication is a defect, not a feature.
 - **Debug signature only.** There is no release keystore.
