@@ -135,9 +135,10 @@ echo "== ffmpeg $FFMPEG"
 fetch "https://ffmpeg.org/releases/ffmpeg-${FFMPEG}.tar.xz" "ffmpeg-${FFMPEG}"
 ( cd "ffmpeg-${FFMPEG}" && PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig" ./configure \
     --prefix="$PREFIX" --target-os=android --arch=aarch64 --enable-cross-compile \
-    --cc="$CC" --cxx="$CXX" --ar="$AR" --ranlib="$RANLIB" --sysroot="$SYSROOT" \
+    --cc="$CC" --cxx="$CXX" --ar="$AR" --ranlib="$RANLIB" \
+    --strip="$TOOLCHAIN/bin/llvm-strip" --sysroot="$SYSROOT" \
     --disable-gpl --disable-nonfree --disable-doc --disable-programs \
-    --disable-avdevice --disable-postproc --disable-network --disable-autodetect \
+    --disable-avdevice --disable-avfilter --disable-postproc --disable-network --disable-autodetect \
     --disable-everything --enable-swscale --enable-swresample \
     --enable-libopenh264 \
     --enable-decoder=h264,hevc,mpeg4,aac,mp3,opus,vorbis,flac,pcm_s16le \
