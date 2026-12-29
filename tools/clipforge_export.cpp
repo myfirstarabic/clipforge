@@ -2,6 +2,7 @@
 //
 //   clipforge_export probe <file>
 //   clipforge_export export --input f --in ms --out ms --output f [options]
+//   clipforge_export timeline --project p.cfs --output f [options]
 //
 // It builds a real cf::Project (one clip on one track, subtitles in the project's
 // own document), so the numbers it exports are the numbers the editor would.
@@ -11,9 +12,13 @@
 #include <cstring>
 #include <string>
 
+#include <algorithm>
+#include <vector>
+
 #include "media/media.hpp"
 #include "project/cfs.hpp"
 #include "render/export.hpp"
+#include "render/timeline_export.hpp"
 
 namespace {
 
@@ -22,6 +27,7 @@ void usage() {
                  "usage:\n"
                  "  clipforge_export probe <file>\n"
                  "  clipforge_export export --input FILE --output FILE [options]\n"
+                 "  clipforge_export timeline --project FILE.cfs --output FILE [options]\n"
                  "\n"
                  "options:\n"
                  "  --in MS             source in point (default 0)\n"
@@ -36,7 +42,12 @@ void usage() {
                  "  --no-subs           export without burning subtitles\n"
                  "  --write-ass FILE    write the ASS document that gets burned (for inspection)\n"
                  "  --cancel-after-ms N cancel once N ms of wall time have passed (tests cancellation)\n"
-                 "  --cancel-after-frames N cancel after N encoded frames (tests cancellation)\n");
+                 "  --cancel-after-frames N cancel after N encoded frames (tests cancellation)\n"
+                 "\n"
+                 "timeline options: --project FILE.cfs --output FILE, plus --size, --fps,\n"
+                 "  --bitrate, --font, --font-file, --font-dir, --no-subs, --write-ass and the\n"
+                 "  two cancel options. The first visible video track is exported, with a gap\n"
+                 "  wherever the timeline has no clip.\n");
 }
 
 bool takeValue(int argc, char** argv, int& i, const char* name, std::string& out) {
@@ -69,6 +80,189 @@ int doProbe(const std::string& path) {
 
 } // namespace
 
+
+// Export a whole project: the first visible video track, clip by clip, with the
+// gaps between clips rendered as black and the subtitles burned at their timeline
+// time. This is the same code path the editor's export button uses.
+int doTimeline(int argc, char** argv) {
+    std::string projectPath, output, font = "DejaVu Sans", fontFile, fontDir, size, writeAss;
+    long long cancelAfterMs = -1, cancelAfterFrames = -1;
+    int fps = 0, bitrate = 4000;
+    bool burn = true;
+
+    for (int i = 2; i < argc; ++i) {
+        const std::string a = argv[i];
+        std::string v;
+        if (a == "--project") {
+            if (!takeValue(argc, argv, i, "--project", projectPath)) return 1;
+        } else if (a == "--output") {
+            if (!takeValue(argc, argv, i, "--output", output)) return 1;
+        } else if (a == "--size") {
+            if (!takeValue(argc, argv, i, "--size", size)) return 1;
+        } else if (a == "--fps") {
+            if (!takeValue(argc, argv, i, "--fps", v)) return 1;
+            fps = std::atoi(v.c_str());
+        } else if (a == "--bitrate") {
+            if (!takeValue(argc, argv, i, "--bitrate", v)) return 1;
+            bitrate = std::atoi(v.c_str());
+        } else if (a == "--font") {
+            if (!takeValue(argc, argv, i, "--font", font)) return 1;
+        } else if (a == "--font-file") {
+            if (!takeValue(argc, argv, i, "--font-file", fontFile)) return 1;
+        } else if (a == "--font-dir") {
+            if (!takeValue(argc, argv, i, "--font-dir", fontDir)) return 1;
+        } else if (a == "--write-ass") {
+            if (!takeValue(argc, argv, i, "--write-ass", writeAss)) return 1;
+        } else if (a == "--cancel-after-ms") {
+            if (!takeValue(argc, argv, i, "--cancel-after-ms", v)) return 1;
+            cancelAfterMs = std::atoll(v.c_str());
+        } else if (a == "--cancel-after-frames") {
+            if (!takeValue(argc, argv, i, "--cancel-after-frames", v)) return 1;
+            cancelAfterFrames = std::atoll(v.c_str());
+        } else if (a == "--no-subs") {
+            burn = false;
+        } else {
+            std::fprintf(stderr, "unknown option: %s\n", a.c_str());
+            usage();
+            return 1;
+        }
+    }
+
+    if (projectPath.empty() || output.empty()) {
+        usage();
+        return 1;
+    }
+
+    cf::Project project;
+    std::string error;
+    if (!project.load(projectPath, &error)) {
+        std::fprintf(stderr, "cannot open %s: %s\n", projectPath.c_str(), error.c_str());
+        return 1;
+    }
+
+    const cf::Track* videoTrack = nullptr;
+    for (const cf::Track& t : project.timeline.tracks()) {
+        if (t.kind == cf::TrackKind::Video && t.visible) {
+            videoTrack = &t;
+            break;
+        }
+    }
+    if (!videoTrack) {
+        std::fprintf(stderr, "the project has no visible video track\n");
+        return 1;
+    }
+
+    cf::TimelineExportSettings settings;
+    settings.output = output;
+    settings.fps = fps;
+    settings.videoBitrateKbps = bitrate;
+    settings.fontFile = fontFile;
+    settings.fontDir = fontDir;
+
+    int64_t total = 0;
+    for (const cf::Clip& clip : project.timeline.clips()) {
+        if (clip.track != videoTrack->id) continue;
+        cf::TimelineSegment seg;
+        seg.source = project.resolve(clip.source);
+        seg.timelineStartMs = clip.start;
+        seg.durationMs = clip.dur;
+        seg.sourceInMs = clip.in;
+        settings.segments.push_back(seg);
+        total = std::max(total, clip.start + clip.dur);
+    }
+    if (settings.segments.empty()) {
+        std::fprintf(stderr, "track %s has no clip to export\n", videoTrack->name.c_str());
+        return 1;
+    }
+    std::sort(settings.segments.begin(), settings.segments.end(),
+              [](const cf::TimelineSegment& a, const cf::TimelineSegment& b) {
+                  return a.timelineStartMs < b.timelineStartMs;
+              });
+    settings.totalMs = total;
+
+    // The plan is printed before the work starts: if the output is wrong, the
+    // first question is always what the exporter thought the timeline was.
+    std::printf("track: %s (%d clips, %lld ms)\n", videoTrack->name.c_str(),
+                int(settings.segments.size()), static_cast<long long>(total));
+    int64_t cursor = 0;
+    for (const cf::TimelineSegment& seg : settings.segments) {
+        if (seg.timelineStartMs > cursor)
+            std::printf("gap: %lld..%lld ms\n", static_cast<long long>(cursor),
+                        static_cast<long long>(seg.timelineStartMs));
+        std::printf("segment: %s at %lld ms for %lld ms from %lld ms\n", seg.source.c_str(),
+                    static_cast<long long>(seg.timelineStartMs),
+                    static_cast<long long>(seg.durationMs),
+                    static_cast<long long>(seg.sourceInMs));
+        cursor = seg.timelineStartMs + seg.durationMs;
+    }
+    if (total > cursor) std::printf("gap: %lld..%lld ms\n", static_cast<long long>(cursor),
+                                    static_cast<long long>(total));
+
+    std::string assText;
+    if (burn && !project.subtitles.cues().empty())
+        assText = project.subtitles.textAsWithFont(cf::SubtitleList::Format::Ass, font);
+    settings.assText = assText;
+
+    if (!writeAss.empty() && !assText.empty()) {
+        if (!cf::writeFileAtomic(writeAss, assText, &error)) {
+            std::fprintf(stderr, "cannot write %s: %s\n", writeAss.c_str(), error.c_str());
+            return 1;
+        }
+    }
+
+    if (!size.empty()) {
+        const std::size_t x = size.find('x');
+        if (x == std::string::npos) {
+            std::fprintf(stderr, "--size must look like 640x360\n");
+            return 1;
+        }
+        settings.width = std::atoi(size.substr(0, x).c_str());
+        settings.height = std::atoi(size.substr(x + 1).c_str());
+    }
+
+    const auto started = std::chrono::steady_clock::now();
+    int lastPercent = -1;
+    long long framesSeen = 0;
+    cf::ExportProgress progress = [&](double fraction) {
+        ++framesSeen;
+        const int percent = int(fraction * 100.0);
+        if (percent != lastPercent && percent % 10 == 0) {
+            lastPercent = percent;
+            std::printf("progress: %d%%\n", percent);
+            std::fflush(stdout);
+        }
+    };
+    cf::ExportCancel cancel;
+    if (cancelAfterMs >= 0 || cancelAfterFrames >= 0) {
+        cancel = [&]() {
+            if (cancelAfterFrames >= 0 && framesSeen >= cancelAfterFrames) return true;
+            if (cancelAfterMs >= 0) {
+                const auto now = std::chrono::steady_clock::now();
+                return std::chrono::duration_cast<std::chrono::milliseconds>(now - started).count() >
+                       cancelAfterMs;
+            }
+            return false;
+        };
+    }
+
+    const cf::TimelineExportResult result = cf::exportTimeline(settings, progress, cancel);
+    if (result.status == cf::TimelineExportStatus::Cancelled) {
+        std::printf("cancelled after %lld frames\n", static_cast<long long>(result.framesWritten));
+        return 2;
+    }
+    if (result.status != cf::TimelineExportStatus::Ok) {
+        std::fprintf(stderr, "timeline export failed: %s\n", result.error.c_str());
+        return 1;
+    }
+    std::printf("ok: %s\n", output.c_str());
+    std::printf("video: %dx%d at %d fps, encoder %s\n", result.width, result.height, result.fps,
+                result.videoEncoder.c_str());
+    std::printf("frames: %lld, audio samples: %lld, audio encoder: %s\n",
+                static_cast<long long>(result.framesWritten),
+                static_cast<long long>(result.audioSamples), result.audioEncoder.c_str());
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         usage();
@@ -82,6 +276,7 @@ int main(int argc, char** argv) {
         }
         return doProbe(argv[2]);
     }
+    if (command == "timeline") return doTimeline(argc, argv);
     if (command != "export") {
         usage();
         return 1;

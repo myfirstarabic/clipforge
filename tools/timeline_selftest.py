@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+"""End-to-end test of the timeline exporter, with nothing taken on trust.
+
+It builds three solid-colour clips, writes a real .cfs project with a gap between
+each pair, puts a subtitle across a cut and an Arabic cue after it, runs the
+exporter, and then checks the file it produced:
+
+  * the container, duration, codec, size and frame rate through ffprobe,
+  * the frame count, so a dropped or duplicated frame fails,
+  * the colour of the picture at points inside each clip and inside each gap,
+  * the colour half a frame either side of every cut, so a cut that lands one
+    frame late fails,
+  * the subtitle band, at times before and after a cut, so a burn that stops at
+    the cut fails.
+
+Every check reads the exported file, never the exporter's own report.
+"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+
+FPS = 25
+WIDTH = 640
+HEIGHT = 360
+RED = (255, 0, 0)
+GREEN = (0, 255, 0)
+BLUE = (0, 0, 255)
+BLACK = (0, 0, 0)
+
+# The timeline under test, in milliseconds.
+CLIPS = [
+    {"name": "red", "start": 0, "in": 0, "dur": 2000, "colour": RED},
+    {"name": "green", "start": 2400, "in": 400, "dur": 2000, "colour": GREEN},
+    {"name": "blue", "start": 4900, "in": 0, "dur": 1500, "colour": BLUE},
+]
+TOTAL_MS = 6400
+CUES = [
+    (1500, 3500, "cut across the gap"),
+    (5000, 6000, "\u0645\u0631\u062d\u0628\u0627 \u0628\u0627\u0644\u0639\u0627\u0644\u0645"),
+]
+
+failures = []
+
+
+def run(cmd, quiet=False):
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if proc.returncode != 0 and not quiet:
+        raise RuntimeError("command failed: %s\n%s\n%s" % (" ".join(cmd), proc.stdout, proc.stderr))
+    return proc
+
+
+def check(ok, message):
+    print(("ok:   " if ok else "FAIL: ") + message)
+    if not ok:
+        failures.append(message)
+
+
+def make_clip(ffmpeg, path, colour, seconds, tone):
+    rgb = "0x%02X%02X%02X" % colour
+    run([ffmpeg, "-y", "-v", "error",
+         "-f", "lavfi", "-i", "color=c=%s:size=%dx%d:rate=%d:duration=%s" % (rgb, WIDTH, HEIGHT, FPS, seconds),
+         "-f", "lavfi", "-i", "sine=frequency=%d:duration=%s" % (tone, seconds),
+         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", path])
+
+
+def write_project(path, clip_files):
+    project = {
+        "format": "clipforge-project",
+        "version": 2,
+        "app": "ClipForge Studio",
+        "appVersion": "0.4.0",
+        "name": "Timeline export test",
+        "mediaRoot": "media",
+        "playhead": 0,
+        "tracks": [{"id": 1, "kind": "video", "name": "V1", "locked": False, "muted": False,
+                    "visible": True}],
+        "clips": [],
+        "marks": [],
+        "subtitles": {
+            "format": "srt",
+            "source": "",
+            "srt": {"bom": False, "eol": "\n"},
+            "cues": [],
+        },
+    }
+    for i, clip in enumerate(CLIPS):
+        project["clips"].append({
+            "id": i + 1,
+            "track": 1,
+            "start": clip["start"],
+            "in": clip["in"],
+            "dur": clip["dur"],
+            "source": clip_files[i],
+            "name": clip["name"],
+        })
+    for i, (start, end, text) in enumerate(CUES):
+        project["subtitles"]["cues"].append({
+            "index": i + 1, "start": start, "end": end, "text": text, "style": "",
+        })
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(project, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+
+
+def probe(ffprobe, path):
+    out = run([ffprobe, "-v", "error", "-show_entries",
+               "format=duration,format_name:stream=codec_type,codec_name,width,height,r_frame_rate,nb_frames",
+               "-count_frames", "-of", "json", path]).stdout
+    return json.loads(out)
+
+
+def frame_rgb(ffmpeg, path, seconds):
+    """Mean colour of the top half of the frame: the subtitles live at the bottom."""
+    proc = subprocess.run([ffmpeg, "-v", "error", "-i", path, "-ss", "%.4f" % seconds,
+                           "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                          capture_output=True)
+    data = proc.stdout
+    if len(data) < WIDTH * HEIGHT * 3:
+        raise RuntimeError("could not read a frame at %.3f s (got %d bytes)" % (seconds, len(data)))
+    rows = HEIGHT // 2
+    total = [0, 0, 0]
+    for y in range(rows):
+        base = y * WIDTH * 3
+        for x in range(0, WIDTH * 3, 3):
+            total[0] += data[base + x]
+            total[1] += data[base + x + 1]
+            total[2] += data[base + x + 2]
+    count = rows * WIDTH
+    return tuple(v / count for v in total)
+
+
+def band_peak(ffmpeg, path, seconds):
+    """Peak luma of the bottom third: a burned subtitle makes it jump."""
+    proc = subprocess.run([ffmpeg, "-v", "error", "-i", path, "-ss", "%.4f" % seconds,
+                           "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                          capture_output=True)
+    data = proc.stdout
+    if len(data) < WIDTH * HEIGHT * 3:
+        raise RuntimeError("could not read a frame at %.3f s" % seconds)
+    peak = 0.0
+    for y in range(int(HEIGHT * 0.7), HEIGHT):
+        base = y * WIDTH * 3
+        for x in range(0, WIDTH * 3, 3):
+            luma = 0.299 * data[base + x] + 0.587 * data[base + x + 1] + 0.114 * data[base + x + 2]
+            if luma > peak:
+                peak = luma
+    return peak
+
+
+def near(actual, expected, tolerance):
+    return all(abs(a - e) <= tolerance for a, e in zip(actual, expected))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--export-tool", required=True)
+    parser.add_argument("--workdir", required=True)
+    parser.add_argument("--ffmpeg", default="ffmpeg")
+    parser.add_argument("--ffprobe", default="ffprobe")
+    parser.add_argument("--font-dir", default="")
+    parser.add_argument("--tolerance", type=float, default=26.0)
+    args = parser.parse_args()
+
+    os.makedirs(args.workdir, exist_ok=True)
+    clip_files = []
+    for clip, tone in zip(CLIPS, (440, 660, 880)):
+        path = os.path.join(args.workdir, "%s.mp4" % clip["name"])
+        make_clip(args.ffmpeg, path, clip["colour"], "3", tone)
+        clip_files.append(path)
+
+    project = os.path.join(args.workdir, "project.cfs")
+    write_project(project, clip_files)
+
+    output = os.path.join(args.workdir, "timeline.mp4")
+    if os.path.exists(output):
+        os.remove(output)
+    cmd = [args.export_tool, "timeline", "--project", project, "--output", output,
+           "--size", "%dx%d" % (WIDTH, HEIGHT), "--fps", str(FPS)]
+    if args.font_dir:
+        cmd += ["--font-dir", args.font_dir]
+    export = run(cmd)
+    print(export.stdout.strip())
+
+    info = probe(args.ffprobe, output)
+    streams = info["streams"]
+    video = [s for s in streams if s["codec_type"] == "video"]
+    audio = [s for s in streams if s["codec_type"] == "audio"]
+    duration = float(info["format"]["duration"])
+
+    check(info["format"]["format_name"].startswith("mov") or "mp4" in info["format"]["format_name"],
+          "container is MP4 (%s)" % info["format"]["format_name"])
+    check(abs(duration - TOTAL_MS / 1000.0) <= 0.06,
+          "duration is %.2f s, expected %.2f s" % (duration, TOTAL_MS / 1000.0))
+    check(len(video) == 1, "exactly one video stream")
+    check(len(audio) == 1, "exactly one audio stream")
+    if video:
+        check(video[0]["codec_name"] == "h264", "video is h264 (%s)" % video[0]["codec_name"])
+        check((video[0]["width"], video[0]["height"]) == (WIDTH, HEIGHT),
+              "video is %dx%d (%dx%d)" % (WIDTH, HEIGHT, video[0]["width"], video[0]["height"]))
+        expected_frames = round(TOTAL_MS * FPS / 1000.0)
+        frames = int(video[0].get("nb_read_frames") or 0)
+        check(frames == expected_frames,
+              "frame count is %d, expected %d" % (frames, expected_frames))
+    if audio:
+        check(audio[0]["codec_name"] == "aac", "audio is aac (%s)" % audio[0]["codec_name"])
+
+    # Inside each clip and inside each gap.
+    samples = [
+        (1.0, RED, "red clip"),
+        (2.2, BLACK, "gap after the first clip"),
+        (3.0, GREEN, "green clip (starts 400 ms into its source)"),
+        (4.6, BLACK, "gap after the second clip"),
+        (5.5, BLUE, "blue clip"),
+    ]
+    for seconds, expected, label in samples:
+        actual = frame_rgb(args.ffmpeg, output, seconds)
+        check(near(actual, expected, args.tolerance),
+              "%.2f s shows %s: got rgb(%d,%d,%d)" % (seconds, label, *[round(v) for v in actual]))
+
+    # Half a frame either side of every cut: this is what a one-frame slip breaks.
+    half = 0.5 / FPS
+    boundaries = [
+        (CLIPS[0]["start"] + CLIPS[0]["dur"], RED, BLACK, "red to gap"),
+        (CLIPS[1]["start"], BLACK, GREEN, "gap to green"),
+        (CLIPS[1]["start"] + CLIPS[1]["dur"], GREEN, BLACK, "green to gap"),
+        (CLIPS[2]["start"], BLACK, BLUE, "gap to blue"),
+    ]
+    for cut, before, after, label in boundaries:
+        cut_s = cut / 1000.0
+        got_before = frame_rgb(args.ffmpeg, output, cut_s - half)
+        got_after = frame_rgb(args.ffmpeg, output, cut_s + half)
+        check(near(got_before, before, args.tolerance),
+              "%.3f s (half a frame before the cut at %d ms) is %s: got rgb(%d,%d,%d)"
+              % (cut_s - half, cut, label.split(" to ")[0], *[round(v) for v in got_before]))
+        check(near(got_after, after, args.tolerance),
+              "%.3f s (half a frame after the cut at %d ms) is %s: got rgb(%d,%d,%d)"
+              % (cut_s + half, cut, label.split(" to ")[1], *[round(v) for v in got_after]))
+
+    # The subtitle crosses two cuts, so it has to be drawn on both sides of them.
+    for seconds, label in ((1.8, "before the first cut"), (2.6, "over the gap"), (5.5, "after the second gap")):
+        peak = band_peak(args.ffmpeg, output, seconds)
+        check(peak >= 150.0, "subtitle band at %.2f s (%s) peaks at %.0f" % (seconds, label, peak))
+
+    if failures:
+        print("\n%d check(s) failed" % len(failures))
+        return 1
+    print("\ntimeline export passed every check")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

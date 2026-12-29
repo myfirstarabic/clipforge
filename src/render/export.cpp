@@ -1,5 +1,6 @@
 #include "export.hpp"
 
+#include "encoders.hpp"
 #include "subtitle_renderer.hpp"
 #include "../media/media.hpp"
 
@@ -23,38 +24,8 @@ extern "C" {
 namespace cf {
 namespace {
 
-std::string avError(int err) {
-    char buf[AV_ERROR_MAX_STRING_SIZE] = {0};
-    av_strerror(err, buf, sizeof buf);
-    return std::string(buf);
-}
-
-// The H.264 encoders this build tries, in order.
-//
-// On Android the platform encoder comes first: MediaCodec is the hardware path a
-// phone can afford, and FFmpeg's h264_mediacodec wrapper drives it. It is only
-// used when this FFmpeg was built with --enable-mediacodec and the encoder takes
-// the planar frames the renderer produces; anything else falls back to openh264,
-// which is what every platform used before this was wired. libx264 is GPL and is
-// only reachable when the build opts in.
-std::vector<std::string> h264Candidates() {
-    std::vector<std::string> out;
-#if defined(CLIPFORGE_HAVE_MEDIACODEC)
-    out.push_back("h264_mediacodec");
-#endif
-    out.push_back("libopenh264");
-#ifdef CLIPFORGE_ALLOW_GPL_ENCODERS
-    out.push_back("libx264");
-#endif
-    return out;
-}
-
-// A hardware encoder that only accepts surface frames cannot be fed from here:
-// the renderer produces ordinary YUV420P in memory. Whether an encoder can take
-// those frames is decided after it opens, from the pixel format the opened
-// context resolved to - AVCodec::pix_fmts existed in FFmpeg 6 and was removed in
-// 7, and this project builds against both.
-
+// Everything one export owns. The destructor is the only place that frees, so a
+// failure in the middle of the pipeline cannot leak a context or a frame.
 struct Session {
     AVFormatContext* in = nullptr;
     AVFormatContext* out = nullptr;
@@ -175,6 +146,10 @@ ExportResult runExport(ExportSettings s, Session& c, const ExportProgress& progr
             avcodec_free_context(&c.vEnc);
             continue;
         }
+        // A hardware encoder that only takes surface frames cannot be fed from
+        // here: the renderer produces YUV420P in memory. The opened context says
+        // what it resolved to - AVCodec::pix_fmts existed in FFmpeg 6 and was
+        // removed in 7, and this project builds against both.
         if (c.vEnc->pix_fmt != AV_PIX_FMT_YUV420P) {
             skipped += candidate + " needs frames this renderer cannot produce; ";
             avcodec_free_context(&c.vEnc);

@@ -200,6 +200,14 @@ jobs:
           path: dist
           if-no-files-found: error
 
+      - name: Export a whole timeline with gaps and a subtitle across a cut
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:FFMPEG_ROOT\bin;$env:LIBASS_ROOT\bin;$env:PATH"
+          python tools/timeline_selftest.py --export-tool .\build\clipforge_export.exe `
+            --workdir work\timeline
+          if ($LASTEXITCODE -ne 0) { Write-Error "the timeline export failed its checks"; exit 1 }
+
       - name: Upload the Windows export
         if: always()
         uses: actions/upload-artifact@v4
@@ -499,6 +507,29 @@ jobs:
           if [ -e work/cancelled.mp4 ]; then echo "::error::a cancelled export left a file behind"; exit 1; fi
           echo "cancelled cleanly, no file left behind"
 
+      # The timeline test is the one that matters for an editor: three clips, two
+      # gaps, a subtitle that crosses two cuts, and a check on the frame either
+      # side of every cut. tools/timeline_selftest.py builds the fixtures, writes
+      # a real .cfs, runs the exporter and then reads the exported file back.
+      - name: Export a whole timeline with gaps and a subtitle across a cut
+        run: |
+          export LD_LIBRARY_PATH="$FFMPEG_PREFIX/lib"
+          python3 tools/timeline_selftest.py --export-tool ./build-media/clipforge_export \
+            --workdir work/timeline
+
+      - name: Cancelling a timeline export leaves no file
+        run: |
+          export LD_LIBRARY_PATH="$FFMPEG_PREFIX/lib"
+          set +e
+          ./build-media/clipforge_export timeline --project work/timeline/project.cfs \
+            --output work/timeline/cancelled.mp4 --cancel-after-frames 10
+          code=$?
+          set -e
+          echo "exit code: $code"
+          if [ "$code" -ne 2 ]; then echo "::error::expected the cancellation exit code 2"; exit 1; fi
+          if [ -e work/timeline/cancelled.mp4 ]; then echo "::error::a cancelled timeline export left a file behind"; exit 1; fi
+          echo "cancelled cleanly, no file left behind"
+
       - name: Extract frames for a human to look at
         run: |
           ffmpeg -y -v error -ss 0.6 -i work/out.mp4 -frames:v 1 work/frame-with-subtitle.png
@@ -513,4 +544,6 @@ jobs:
             work/out.mp4
             work/frame-with-subtitle.png
             work/subtitle-band.png
+            work/timeline/timeline.mp4
+            work/timeline/project.cfs
           if-no-files-found: error

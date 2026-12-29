@@ -75,7 +75,8 @@ if(CLIPFORGE_WITH_MEDIA AND ANDROID AND CLIPFORGE_ANDROID_DEPS)
   add_library(clipforge_media STATIC
     src/media/media.cpp
     src/render/subtitle_renderer.cpp
-    src/render/export.cpp)
+    src/render/export.cpp
+    src/render/timeline_export.cpp)
   # The Android FFmpeg is built with --enable-mediacodec, so the export asks for
   # the platform encoder first and falls back to openh264 when a device refuses.
   target_compile_definitions(clipforge_media PRIVATE CLIPFORGE_HAVE_MEDIACODEC=1)
@@ -109,7 +110,8 @@ elseif(CLIPFORGE_WITH_MEDIA AND WIN32 AND CLIPFORGE_WINDOWS_DEPS)
   add_library(clipforge_media STATIC
     src/media/media.cpp
     src/render/subtitle_renderer.cpp
-    src/render/export.cpp)
+    src/render/export.cpp
+    src/render/timeline_export.cpp)
   target_include_directories(clipforge_media PUBLIC ${_ff}/include ${_ass}/include)
   target_link_libraries(clipforge_media PUBLIC clipforge_engine
     ${_ff}/lib/avformat.lib
@@ -131,7 +133,8 @@ elseif(CLIPFORGE_WITH_MEDIA AND NOT ANDROID)
     add_library(clipforge_media STATIC
       src/media/media.cpp
       src/render/subtitle_renderer.cpp
-      src/render/export.cpp)
+      src/render/export.cpp
+      src/render/timeline_export.cpp)
     target_link_libraries(clipforge_media PUBLIC clipforge_engine PkgConfig::FFMPEG PkgConfig::ASS)
     if(CLIPFORGE_ALLOW_GPL_ENCODERS)
       target_compile_definitions(clipforge_media PRIVATE CLIPFORGE_ALLOW_GPL_ENCODERS=1)
