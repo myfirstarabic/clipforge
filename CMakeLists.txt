@@ -68,7 +68,29 @@ endif()
 option(CLIPFORGE_WITH_MEDIA "Build the FFmpeg/libass media and export layer when available" ON)
 option(CLIPFORGE_ALLOW_GPL_ENCODERS "Allow GPL-only encoders such as libx264 (makes the binary GPL)" OFF)
 
-if(CLIPFORGE_WITH_MEDIA AND NOT ANDROID)
+if(CLIPFORGE_WITH_MEDIA AND ANDROID AND CLIPFORGE_ANDROID_DEPS)
+  # Android: the media stack is cross-compiled by tools/android/build-deps.sh
+  # (openh264, freetype, fribidi, libass and FFmpeg, all static) into one prefix.
+  set(_deps "${CLIPFORGE_ANDROID_DEPS}")
+  add_library(clipforge_media STATIC
+    src/media/media.cpp
+    src/render/subtitle_renderer.cpp
+    src/render/export.cpp)
+  target_include_directories(clipforge_media PUBLIC ${_deps}/include)
+  target_link_libraries(clipforge_media PUBLIC clipforge_engine
+    ${_deps}/lib/libass.a
+    ${_deps}/lib/libfreetype.a
+    ${_deps}/lib/libfribidi.a
+    ${_deps}/lib/libavformat.a
+    ${_deps}/lib/libavcodec.a
+    ${_deps}/lib/libswscale.a
+    ${_deps}/lib/libswresample.a
+    ${_deps}/lib/libavutil.a
+    ${_deps}/lib/libopenh264.a
+    log)
+  add_executable(clipforge_export tools/clipforge_export.cpp)
+  target_link_libraries(clipforge_export PRIVATE clipforge_media)
+elseif(CLIPFORGE_WITH_MEDIA AND NOT ANDROID)
   find_package(PkgConfig QUIET)
   if(PkgConfig_FOUND)
     pkg_check_modules(FFMPEG QUIET IMPORTED_TARGET

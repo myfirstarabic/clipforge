@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Cross-compiles the media stack for Android arm64-v8a with the NDK.
+#
+# Everything is built LGPL-compatible and static:
+#   openh264  (BSD)      H.264 encoder
+#   freetype  (FTL/GPLv2) glyph rasteriser for libass
+#   fribidi   (LGPL)     bidirectional text, which Arabic needs
+#   libass    (ISC)      subtitle rendering
+#   ffmpeg    (LGPL)     demux, decode, scale, resample, encode, mux
+#
+# Usage: build-deps.sh <install-prefix> [api-level]
+# Requires ANDROID_NDK_ROOT, curl, make, autoconf-free release tarballs.
+set -euo pipefail
+
+PREFIX="${1:?install prefix required}"
+API="${2:-26}"
+ABI=arm64-v8a
+: "${ANDROID_NDK_ROOT:?ANDROID_NDK_ROOT is not set}"
+
+NDK="$ANDROID_NDK_ROOT"
+HOST_TAG=linux-x86_64
+TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/$HOST_TAG"
+TARGET=aarch64-linux-android
+CC="$TOOLCHAIN/bin/${TARGET}${API}-clang"
+CXX="$TOOLCHAIN/bin/${TARGET}${API}-clang++"
+AR="$TOOLCHAIN/bin/llvm-ar"
+RANLIB="$TOOLCHAIN/bin/llvm-ranlib"
+SYSROOT="$TOOLCHAIN/sysroot"
+
+FREETYPE=2.13.2
+FRIBIDI=1.0.13
+LIBASS=0.17.2
+OPENH264=2.4.1
+FFMPEG=6.1.2
+
+WORK="$(pwd)/android-deps-build"
+mkdir -p "$WORK" "$PREFIX"
+cd "$WORK"
+
+fetch() { [ -d "$2" ] || { curl -fsSLo "$2.tar.gz" "$1"; tar xf "$2.tar.gz"; }; }
+
+echo "== freetype $FREETYPE"
+fetch "https://download.savannah.gnu.org/releases/freetype/freetype-${FREETYPE}.tar.gz" "freetype-${FREETYPE}"
+cmake -S "freetype-${FREETYPE}" -B "freetype-build" -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+  -DANDROID_ABI=$ABI -DANDROID_PLATFORM="android-${API}" \
+  -DCMAKE_INSTALL_PREFIX="$PREFIX" -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_SHARED_LIBS=OFF -DFT_DISABLE_HARFBUZZ=TRUE -DFT_DISABLE_BZIP2=TRUE \
+  -DFT_DISABLE_PNG=TRUE -DFT_DISABLE_BROTLI=TRUE -DFT_DISABLE_ZLIB=TRUE
+cmake --build freetype-build --parallel
+cmake --install freetype-build
+
+echo "== fribidi $FRIBIDI"
+fetch "https://github.com/fribidi/fribidi/releases/download/v${FRIBIDI}/fribidi-${FRIBIDI}.tar.xz" "fribidi-${FRIBIDI}"
+( cd "fribidi-${FRIBIDI}" && ./configure --host="$TARGET" --prefix="$PREFIX" \
+    --enable-static --disable-shared --disable-docs CC="$CC" AR="$AR" RANLIB="$RANLIB" \
+    CFLAGS="-fPIC -O2" && make -j"$(nproc)" && make install )
+
+echo "== openh264 $OPENH264"
+fetch "https://github.com/cisco/openh264/archive/refs/tags/v${OPENH264}.tar.gz" "openh264-${OPENH264}"
+( cd "openh264-${OPENH264}" && make -j"$(nproc)" OS=android NDKROOT="$NDK" \
+    TARGET=arm64-v8a PREFIX="$PREFIX" BUILDTYPE=Release ENABLEPIC=Yes \
+    && make install OS=android NDKROOT="$NDK" TARGET=arm64-v8a PREFIX="$PREFIX" )
+
+echo "== libass $LIBASS"
+fetch "https://github.com/libass/libass/releases/download/${LIBASS}/libass-${LIBASS}.tar.xz" "libass-${LIBASS}"
+( cd "libass-${LIBASS}" && PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig" PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig" \
+    ./configure --host="$TARGET" --prefix="$PREFIX" --enable-static --disable-shared \
+    --disable-fontconfig --disable-harfbuzz --disable-require-system-font-provider --disable-asm \
+    CC="$CC" CXX="$CXX" AR="$AR" RANLIB="$RANLIB" CFLAGS="-fPIC -O2" CXXFLAGS="-fPIC -O2" \
+    && make -j"$(nproc)" && make install )
+
+echo "== ffmpeg $FFMPEG"
+fetch "https://ffmpeg.org/releases/ffmpeg-${FFMPEG}.tar.xz" "ffmpeg-${FFMPEG}"
+( cd "ffmpeg-${FFMPEG}" && PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig" ./configure \
+    --prefix="$PREFIX" --target-os=android --arch=aarch64 --enable-cross-compile \
+    --cc="$CC" --cxx="$CXX" --ar="$AR" --ranlib="$RANLIB" --sysroot="$SYSROOT" \
+    --disable-gpl --disable-nonfree --disable-doc --disable-programs \
+    --disable-avdevice --disable-postproc --disable-network --disable-autodetect \
+    --disable-everything --enable-swscale --enable-swresample \
+    --enable-libopenh264 \
+    --enable-decoder=h264,hevc,mpeg4,aac,mp3,opus,vorbis,flac,pcm_s16le \
+    --enable-parser=h264,hevc,mpeg4video,aac,opus,vorbis \
+    --enable-demuxer=mov,matroska,mp3,ogg,wav,flac,h264,hevc \
+    --enable-muxer=mp4,mov \
+    --enable-encoder=libopenh264,aac \
+    --enable-protocol=file \
+    --enable-static --disable-shared --enable-pic \
+    && make -j"$(nproc)" && make install )
+
+echo "== done: $PREFIX"
+ls "$PREFIX/lib"

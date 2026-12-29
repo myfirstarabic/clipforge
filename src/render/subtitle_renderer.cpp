@@ -15,7 +15,8 @@ SubtitleRenderer::~SubtitleRenderer() {
 }
 
 bool SubtitleRenderer::init(int width, int height, const std::string& assText,
-                            const std::string& fontFile, std::string* error) {
+                            const std::string& fontFile, const std::string& fontDir,
+                            std::string* error) {
     if (assText.empty()) {
         if (error) *error = "no subtitle text to render";
         return false;
@@ -35,10 +36,12 @@ bool SubtitleRenderer::init(int width, int height, const std::string& assText,
     ass_set_pixel_aspect(renderer_, 1.0);
     ass_set_margins(renderer_, 0, 0, 0, 0);
     ass_set_use_margins(renderer_, 0);
-    if (fontFile.empty())
+    if (!fontDir.empty()) ass_set_fonts_dir(library_, fontDir.c_str());
+    if (fontFile.empty() && fontDir.empty())
         ass_set_fonts(renderer_, nullptr, "sans-serif", ASS_FONTPROVIDER_AUTODETECT, nullptr, 1);
     else
-        ass_set_fonts(renderer_, fontFile.c_str(), "sans-serif", ASS_FONTPROVIDER_NONE, nullptr, 1);
+        ass_set_fonts(renderer_, fontFile.empty() ? nullptr : fontFile.c_str(), "sans-serif",
+                      ASS_FONTPROVIDER_NONE, nullptr, 1);
 
     track_ = ass_read_memory(library_, const_cast<char*>(assText.data()), assText.size(), nullptr);
     if (!track_) {

@@ -32,6 +32,7 @@ void usage() {
                  "  --bitrate KBPS      video bitrate (default 4000)\n"
                  "  --font NAME         font family for burned subtitles (default DejaVu Sans)\n"
                  "  --font-file FILE    font file for libass (platforms without fontconfig)\n"
+                 "  --font-dir DIR      directory of fonts for libass (Android: the bundled fonts)\n"
                  "  --no-subs           export without burning subtitles\n"
                  "  --write-ass FILE    write the ASS document that gets burned (for inspection)\n"
                  "  --cancel-after-ms N cancel once N ms of wall time have passed (tests cancellation)\n"
@@ -86,7 +87,7 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    std::string input, output, srt, font = "DejaVu Sans", fontFile, size, writeAss;
+    std::string input, output, srt, font = "DejaVu Sans", fontFile, fontDir, size, writeAss;
     long long inMs = 0, outMs = -1, cancelAfterMs = -1, cancelAfterFrames = -1;
     int fps = 0, bitrate = 4000;
     bool burn = true;
@@ -106,6 +107,8 @@ int main(int argc, char** argv) {
             if (!takeValue(argc, argv, i, "--font", font)) return 1;
         } else if (a == "--font-file") {
             if (!takeValue(argc, argv, i, "--font-file", fontFile)) return 1;
+        } else if (a == "--font-dir") {
+            if (!takeValue(argc, argv, i, "--font-dir", fontDir)) return 1;
         } else if (a == "--in") {
             if (!takeValue(argc, argv, i, "--in", v)) return 1;
             inMs = std::atoll(v.c_str());
@@ -214,6 +217,7 @@ int main(int argc, char** argv) {
     settings.videoBitrateKbps = bitrate;
     settings.assText = assText;
     settings.fontFile = fontFile;
+    settings.fontDir = fontDir;
 
     const auto started = std::chrono::steady_clock::now();
     int lastPercent = -1;

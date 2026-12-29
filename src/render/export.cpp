@@ -220,7 +220,7 @@ ExportResult runExport(ExportSettings s, Session& c, const ExportProgress& progr
     SubtitleRenderer subs;
     if (!s.assText.empty()) {
         std::string subError;
-        if (!subs.init(W, H, s.assText, s.fontFile, &subError)) return fail(subError);
+        if (!subs.init(W, H, s.assText, s.fontFile, s.fontDir, &subError)) return fail(subError);
     }
 
     const int64_t inMs = s.inMs;

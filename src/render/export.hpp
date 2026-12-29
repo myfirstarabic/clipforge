@@ -22,6 +22,7 @@ struct ExportSettings {
     int audioBitrateKbps = 128;
     std::string assText;   // complete ASS document; empty = no subtitles burned
     std::string fontFile;  // optional font file for libass (platforms without fontconfig)
+    std::string fontDir;   // optional directory of fonts, for platforms without fontconfig
 };
 
 enum class ExportStatus { Ok, Cancelled, Failed };

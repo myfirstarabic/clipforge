@@ -164,9 +164,28 @@ jobs:
           echo "platforms after:"; ls "$ANDROID_SDK_ROOT/platforms"
           echo "ndk:"; ls "$ANDROID_SDK_ROOT/ndk"
 
+      - name: Install host tools for the dependency build
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config curl xz-utils
+
+      - name: Cache the Android media dependencies
+        id: android-deps-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/android-deps
+          key: android-deps-arm64-api26-v1-${{ runner.os }}
+
+      - name: Cross-compile FFmpeg, libass, freetype, fribidi and openh264 for arm64
+        if: steps.android-deps-cache.outputs.cache-hit != 'true'
+        run: |
+          bash tools/android/build-deps.sh "$GITHUB_WORKSPACE/android-deps" 26
+
       - name: Configure for Android
         run: |
           cmake -S . -B build-android -G Ninja \
+            -DCLIPFORGE_ANDROID_DEPS="$GITHUB_WORKSPACE/android-deps" \
             -DCMAKE_TOOLCHAIN_FILE="$HOME/Qt/$QT_ANDROID_VERSION/$QT_ANDROID_ARCH/lib/cmake/Qt6/qt.toolchain.cmake" \
             -DQT_HOST_PATH="$HOME/Qt/$QT_ANDROID_VERSION/gcc_64" \
             -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
@@ -179,6 +198,18 @@ jobs:
 
       - name: List what was produced
         run: find build-android -name '*.apk' -o -name '*.so' | sort
+
+      - name: Prove the APK really carries FFmpeg and libass
+        run: |
+          so=$(find build-android -name 'libClipForge_arm64-v8a.so' | head -1)
+          echo "library: $so"
+          for sym in avcodec_send_frame avformat_open_input ass_render_frame FT_Init_FreeType; do
+            if ! nm -D --defined-only "$so" 2>/dev/null | grep -q " $sym"; then
+              echo "::error::$sym is missing from the APK library: the media layer is not inside"
+              exit 1
+            fi
+            echo "found $sym"
+          done
 
       - name: Upload the APK
         uses: actions/upload-artifact@v4

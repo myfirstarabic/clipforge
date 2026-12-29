@@ -20,11 +20,12 @@ public:
     SubtitleRenderer(const SubtitleRenderer&) = delete;
     SubtitleRenderer& operator=(const SubtitleRenderer&) = delete;
 
-    // `assText` is a complete ASS document. `fontFile` is optional: when it is
-    // empty libass uses the system font database (fontconfig), which is what a
-    // desktop build has; on a platform without fontconfig pass a bundled font.
+    // `assText` is a complete ASS document. Fonts: `fontFile` is one font file and
+    // `fontDir` is a directory of fonts, both optional. When neither is given,
+    // libass uses the system font database (fontconfig) - what a desktop has and
+    // Android does not, so the app passes the bundled font directory there.
     bool init(int width, int height, const std::string& assText, const std::string& fontFile,
-              std::string* error = nullptr);
+              const std::string& fontDir, std::string* error = nullptr);
 
     // Blends the subtitles at `tMs` into `rgba` (width*height*4 bytes, RGBA order).
     void render(uint8_t* rgba, int width, int height, int64_t tMs);
