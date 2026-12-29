@@ -405,7 +405,8 @@ TimelineExportResult runExport(const TimelineExportSettings& s, Session& c,
             bool opened = false;
             bool silent = false;   // opened, but the file has no audio stream
             bool eof = false;
-            std::vector<float> pending;   // interleaved stereo, from pendingSample
+            int channels = 1;             // the source's own channel count
+            std::vector<float> pending;   // interleaved, `channels` per sample
             int64_t pendingSample = 0;
             int64_t firstSample = 0;
             int64_t wanted = 0;
@@ -442,9 +443,18 @@ TimelineExportResult runExport(const TimelineExportSettings& s, Session& c,
                 return false;
             }
             avcodec_flush_buffers(v.in.aDec);
+            // Converted at the source's own channel count, not straight to stereo:
+            // libswresample up-mixes mono to stereo at -3 dB per channel to keep
+            // the energy, which would quietly make every mono clip quieter than it
+            // is. Mono is duplicated in the mixer instead, which is unity gain.
+            v.channels = v.in.aDec->ch_layout.nb_channels > 0 ? v.in.aDec->ch_layout.nb_channels : 1;
+            if (v.channels > 2) v.channels = 2;
+            AVChannelLayout outLayout;
+            av_channel_layout_default(&outLayout, v.channels);
             const int rcSwr = swr_alloc_set_opts2(
-                &v.swr, &c.aEnc->ch_layout, AV_SAMPLE_FMT_FLT, kAudioRate, &v.in.aDec->ch_layout,
+                &v.swr, &outLayout, AV_SAMPLE_FMT_FLT, kAudioRate, &v.in.aDec->ch_layout,
                 v.in.aDec->sample_fmt, v.in.aDec->sample_rate, 0, nullptr);
+            av_channel_layout_uninit(&outLayout);
             if (rcSwr < 0 || !v.swr || swr_init(v.swr) < 0) {
                 v.silent = true;
                 return false;
@@ -462,7 +472,7 @@ TimelineExportResult runExport(const TimelineExportSettings& s, Session& c,
             }
             bool flushed = false;
             while (!v.eof) {
-                const int64_t have = v.pendingSample + int64_t(v.pending.size() / 2);
+                const int64_t have = v.pendingSample + int64_t(v.pending.size() / size_t(v.channels));
                 if (have >= upto) break;
                 const int got = avcodec_receive_frame(v.in.aDec, decoded);
                 if (got == AVERROR(EAGAIN)) {
@@ -499,7 +509,7 @@ TimelineExportResult runExport(const TimelineExportSettings& s, Session& c,
                                           : av_rescale_q(pts, v.in.ast->time_base, AVRational{1, 1000});
                 const int converted = swr_get_out_samples(v.swr, decoded->nb_samples);
                 if (converted > 0) {
-                    std::vector<float> block(size_t(converted) * 2, 0.0f);
+                    std::vector<float> block(size_t(converted) * size_t(v.channels), 0.0f);
                     uint8_t* out[1] = {reinterpret_cast<uint8_t*>(block.data())};
                     const int produced = swr_convert(v.swr, out, converted,
                                                      (const uint8_t**)decoded->data,
@@ -510,15 +520,17 @@ TimelineExportResult runExport(const TimelineExportSettings& s, Session& c,
                         const int64_t target = std::max(at, v.pendingSample);
                         const int64_t skip = target - at;
                         if (skip < produced) {
-                            const int64_t gap = target - (v.pendingSample + int64_t(v.pending.size() / 2));
-                            if (gap > 0) v.pending.resize(v.pending.size() + size_t(gap) * 2, 0.0f);
-                            v.pending.insert(v.pending.end(), block.begin() + skip * 2,
-                                             block.begin() + int64_t(produced) * 2);
+                            const int64_t gap =
+                                target - (v.pendingSample + int64_t(v.pending.size() / v.channels));
+                            if (gap > 0) v.pending.resize(v.pending.size() + size_t(gap) * v.channels, 0.0f);
+                            v.pending.insert(v.pending.end(), block.begin() + skip * v.channels,
+                                             block.begin() + int64_t(produced) * v.channels);
                         }
                     }
                 }
                 av_frame_unref(decoded);
-                if (v.pendingSample + int64_t(v.pending.size() / 2) >= v.firstSample + v.wanted) {
+                if (v.pendingSample + int64_t(v.pending.size() / size_t(v.channels)) >=
+                    v.firstSample + v.wanted) {
                     v.eof = true;
                     break;
                 }
@@ -543,14 +555,15 @@ TimelineExportResult runExport(const TimelineExportSettings& s, Session& c,
                 const int64_t to = std::min(b1, vEnd);
                 for (int64_t sample = from; sample < to; ++sample) {
                     const int64_t offset = sample - v.pendingSample;
-                    if (offset < 0 || offset * 2 + 1 >= int64_t(v.pending.size())) continue;
+                    if (offset < 0 || (offset + 1) * v.channels > int64_t(v.pending.size())) continue;
                     const int64_t tMs = sample * 1000 / kAudioRate;
                     const double gain = envelope(v.clip, tMs) * v.clip.trackGain;
                     if (gain == 0.0) continue;
-                    float& left = mix[size_t(sample - b0) * 2];
-                    float& right = mix[size_t(sample - b0) * 2 + 1];
-                    left += float(v.pending[size_t(offset) * 2] * gain);
-                    right += float(v.pending[size_t(offset) * 2 + 1] * gain);
+                    const size_t base = size_t(offset) * size_t(v.channels);
+                    const float l = v.pending[base];
+                    const float r = v.channels > 1 ? v.pending[base + 1] : l;
+                    mix[size_t(sample - b0) * 2] += float(l * gain);
+                    mix[size_t(sample - b0) * 2 + 1] += float(r * gain);
                 }
             }
             // Two loud clips can add up past full scale; the encoder gets a

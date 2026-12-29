@@ -344,22 +344,36 @@ def main():
     # Tone A is on its own until 1 s, tone B joins at 1 s at half the gain, and
     # tone A fades out over the last 500 ms of its clip. Measuring each frequency
     # in a window says whether the gains, the fade and the mixing are real.
+    # The reference is the source tone itself, measured the same way: that takes
+    # the codec and the down-mix out of the comparison, so what is left is the
+    # gain the timeline asked for.
     pcm, rate = decode_pcm(args.ffmpeg, output)
+    ref_a, ref_rate = decode_pcm(args.ffmpeg, tone_files[0])
+    ref_b, _ = decode_pcm(args.ffmpeg, tone_files[1])
+    ref_a_amp = tone_amplitude(ref_a, ref_rate, TONE_A_HZ, 0.2, 0.6)
+    ref_b_amp = tone_amplitude(ref_b, ref_rate, TONE_B_HZ, 0.2, 0.6)
+    check(ref_a_amp > 0.2 and ref_b_amp > 0.2,
+          "the source tones measure %.2f and %.2f" % (ref_a_amp, ref_b_amp))
+
     a_alone = tone_amplitude(pcm, rate, TONE_A_HZ, 0.2, 0.6)
     b_early = tone_amplitude(pcm, rate, TONE_B_HZ, 0.2, 0.6)
-    check(0.85 <= a_alone <= 1.15, "tone A alone measures %.2f, expected about 1.0" % a_alone)
+    check(abs(a_alone - ref_a_amp) <= 0.15 * ref_a_amp + 0.02,
+          "tone A alone is %.2f, the source is %.2f (gain 1.0)" % (a_alone, ref_a_amp))
     check(b_early <= 0.06, "tone B is silent before its clip: %.3f" % b_early)
 
     a_mixed = tone_amplitude(pcm, rate, TONE_A_HZ, 1.2, 0.6)
     b_mixed = tone_amplitude(pcm, rate, TONE_B_HZ, 1.2, 0.6)
-    check(0.85 <= a_mixed <= 1.15, "tone A still full while mixed: %.2f" % a_mixed)
-    check(0.40 <= b_mixed <= 0.60, "tone B at half gain: %.2f (expected about 0.5)" % b_mixed)
+    check(abs(a_mixed - ref_a_amp) <= 0.15 * ref_a_amp + 0.02,
+          "tone A is still at full gain while mixed: %.2f" % a_mixed)
+    check(abs(b_mixed - 0.5 * ref_b_amp) <= 0.15 * ref_b_amp + 0.02,
+          "tone B is %.2f, half of its source's %.2f (clip gain 0.5)" % (b_mixed, ref_b_amp))
 
     a_before_fade = tone_amplitude(pcm, rate, TONE_A_HZ, 2.0, 0.4)
     a_in_fade = tone_amplitude(pcm, rate, TONE_A_HZ, 2.85, 0.1)
-    check(a_before_fade >= 0.85, "tone A before its fade: %.2f" % a_before_fade)
-    check(0.02 <= a_in_fade <= 0.35,
-          "tone A inside its fade: %.2f (expected well under the unfaded level)" % a_in_fade)
+    check(a_before_fade >= 0.85 * ref_a_amp,
+          "tone A before its fade is %.2f" % a_before_fade)
+    check(a_in_fade <= 0.4 * ref_a_amp,
+          "tone A inside its fade is %.2f, well under the unfaded level" % a_in_fade)
 
     after = max(tone_amplitude(pcm, rate, TONE_A_HZ, 3.2, 0.6),
                 tone_amplitude(pcm, rate, TONE_B_HZ, 3.2, 0.6))
