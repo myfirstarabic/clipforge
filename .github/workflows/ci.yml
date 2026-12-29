@@ -205,13 +205,25 @@ jobs:
       - name: Prove the APK really carries FFmpeg and libass
         run: |
           so=$(find build-android -name 'libClipForge_arm64-v8a.so' | head -1)
+          apk=$(find build-android -name '*.apk' | head -1)
           echo "library: $so"
-          for sym in avcodec_send_frame avformat_open_input ass_render_frame FT_Init_FreeType; do
-            if ! nm -D --defined-only "$so" 2>/dev/null | grep -q " $sym"; then
-              echo "::error::$sym is missing from the APK library: the media layer is not inside"
+          echo "apk: $apk"
+          # libass, freetype, fribidi and openh264 are static, so their symbols are
+          # defined in the app library; FFmpeg is shared, so its symbols are imports
+          # and its .so files have to be inside the APK.
+          for sym in ass_render_frame FT_Init_FreeType avcodec_send_frame avformat_open_input; do
+            if ! nm -D "$so" | grep -q " $sym"; then
+              echo "::error::$sym is not referenced by the app library: the media layer is not linked"
               exit 1
             fi
-            echo "found $sym"
+            echo "referenced: $sym"
+          done
+          for lib in libavcodec.so libavformat.so libavutil.so libswscale.so libswresample.so; do
+            if ! unzip -l "$apk" | grep -q "lib/arm64-v8a/$lib"; then
+              echo "::error::$lib is not inside the APK"
+              exit 1
+            fi
+            echo "packaged: $lib"
           done
 
       - name: Upload the APK
