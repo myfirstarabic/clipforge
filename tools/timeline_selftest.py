@@ -106,7 +106,8 @@ def write_project(path, clip_files):
 
 def probe(ffprobe, path):
     out = run([ffprobe, "-v", "error", "-show_entries",
-               "format=duration,format_name:stream=codec_type,codec_name,width,height,r_frame_rate,nb_frames",
+               "format=duration,format_name:"
+               "stream=codec_type,codec_name,width,height,r_frame_rate,nb_read_frames",
                "-count_frames", "-of", "json", path]).stdout
     return json.loads(out)
 

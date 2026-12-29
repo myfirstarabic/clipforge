@@ -17,6 +17,7 @@ extern "C" {
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <cstdio>
 #include <cstring>
 
@@ -106,6 +107,11 @@ struct Session {
     SwrContext* swr = nullptr;
     AVAudioFifo* fifo = nullptr;
     SubtitleRenderer subs;
+    // The frame index each sent frame should carry. openh264 numbers packets with
+    // its own counter, so the encoder's pts is thrown away and this queue puts the
+    // timeline's own numbering back on the packet - which is what keeps a cut on
+    // the frame the project says it is on, gaps included.
+    std::deque<int64_t> pendingPts;
     int W = 0;
     int H = 0;
     int fps = 25;
@@ -272,6 +278,11 @@ TimelineExportResult runExport(const TimelineExportSettings& s, Session& c,
             if (r == AVERROR(EAGAIN) || r == AVERROR_EOF) return true;
             if (r < 0) return false;
             c.pkt->stream_index = c.ovst->index;
+            if (!c.pendingPts.empty()) {
+                c.pkt->pts = c.pendingPts.front();
+                c.pkt->dts = c.pendingPts.front();
+                c.pendingPts.pop_front();
+            }
             av_packet_rescale_ts(c.pkt, c.vEnc->time_base, c.ovst->time_base);
             const int w = av_interleaved_write_frame(c.out, c.pkt);
             av_packet_unref(c.pkt);
@@ -287,6 +298,7 @@ TimelineExportResult runExport(const TimelineExportSettings& s, Session& c,
         sws_scale(c.toYuv, c.rgba->data, c.rgba->linesize, 0, H, c.yuv->data, c.yuv->linesize);
         c.yuv->pts = index;
         if (avcodec_send_frame(c.vEnc, c.yuv) < 0) return false;
+        c.pendingPts.push_back(index);
         ++res.framesWritten;
         if (progress) progress(std::min(1.0, double(res.framesWritten) / double(expected)));
         return drainVideo();
@@ -294,6 +306,19 @@ TimelineExportResult runExport(const TimelineExportSettings& s, Session& c,
 
     auto fillBlack = [&]() {
         for (int y = 0; y < H; ++y) std::memset(c.rgba->data[0] + size_t(y) * c.rgba->linesize[0], 0, size_t(W) * 4);
+    };
+
+    // A gap is not a segment: it is the space the timeline has between clips, and
+    // it still has to be filled with frames and samples or every later cut moves.
+    auto emitGapVideo = [&](int64_t fromMs, int64_t toMs) -> bool {
+        const int64_t first = framesAt(fromMs, c.fps);
+        const int64_t last = framesAt(toMs, c.fps);
+        for (int64_t i = first; i < last; ++i) {
+            if (cancel && cancel()) return false;
+            fillBlack();
+            if (!encodeRgba(i, (i * 1000) / c.fps)) return false;
+        }
+        return true;
     };
 
     // ---- audio ------------------------------------------------------------
@@ -470,10 +495,23 @@ TimelineExportResult runExport(const TimelineExportSettings& s, Session& c,
     };
 
     // ---- the timeline, segment by segment ---------------------------------
+    int64_t cursor = 0;
     for (const TimelineSegment& seg : s.segments) {
         if (cancel && cancel()) {
             cancelled = true;
             break;
+        }
+        if (seg.timelineStartMs > cursor) {
+            if (!emitGapVideo(cursor, seg.timelineStartMs)) {
+                if (cancel && cancel()) {
+                    cancelled = true;
+                    break;
+                }
+                return fail("the encoder rejected a gap frame");
+            }
+            if (!pushSilence(samplesAt(seg.timelineStartMs) - samplesAt(cursor)))
+                return fail("cannot encode the silence of a gap");
+            cursor = seg.timelineStartMs;
         }
         const int64_t first = framesAt(seg.timelineStartMs, c.fps);
         const int64_t last = framesAt(seg.timelineStartMs + seg.durationMs, c.fps);
@@ -606,6 +644,19 @@ TimelineExportResult runExport(const TimelineExportSettings& s, Session& c,
 
         if (cancelled) break;
         if (!writeSegmentAudio(seg)) return fail("cannot encode the audio of the timeline");
+        cursor = std::max(cursor, seg.timelineStartMs + seg.durationMs);
+    }
+
+    if (!cancelled && totalMs > cursor) {
+        if (!emitGapVideo(cursor, totalMs)) {
+            if (cancel && cancel()) {
+                cancelled = true;
+            } else {
+                return fail("the encoder rejected a gap frame");
+            }
+        }
+        if (!cancelled && !pushSilence(samplesAt(totalMs) - samplesAt(cursor)))
+            return fail("cannot encode the silence at the end of the timeline");
     }
 
     if (cancelled) {
