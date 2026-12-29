@@ -17,6 +17,8 @@ extern "C" {
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <string>
+#include <vector>
 
 namespace cf {
 namespace {
@@ -27,14 +29,34 @@ std::string avError(int err) {
     return std::string(buf);
 }
 
-// H.264 encoders that keep the build LGPL. libopenh264 is Cisco's BSD-licensed
-// encoder; libx264 is GPL and only reachable when the build opts in.
-const char* pickH264Encoder() {
-    if (avcodec_find_encoder_by_name("libopenh264")) return "libopenh264";
-#ifdef CLIPFORGE_ALLOW_GPL_ENCODERS
-    if (avcodec_find_encoder_by_name("libx264")) return "libx264";
+// The H.264 encoders this build tries, in order.
+//
+// On Android the platform encoder comes first: MediaCodec is the hardware path a
+// phone can afford, and FFmpeg's h264_mediacodec wrapper drives it. It is only
+// used when this FFmpeg was built with --enable-mediacodec and the encoder takes
+// the planar frames the renderer produces; anything else falls back to openh264,
+// which is what every platform used before this was wired. libx264 is GPL and is
+// only reachable when the build opts in.
+std::vector<std::string> h264Candidates() {
+    std::vector<std::string> out;
+#if defined(CLIPFORGE_HAVE_MEDIACODEC)
+    out.push_back("h264_mediacodec");
 #endif
-    return nullptr;
+    out.push_back("libopenh264");
+#ifdef CLIPFORGE_ALLOW_GPL_ENCODERS
+    out.push_back("libx264");
+#endif
+    return out;
+}
+
+// A hardware encoder that only accepts surface frames cannot be fed from here:
+// the renderer produces ordinary YUV420P in memory. Such an encoder is skipped
+// rather than opened and fed frames it will reject.
+bool encoderTakesPlanarFrames(const AVCodec* codec) {
+    if (!codec->pix_fmts) return true;  // no published list: let avcodec_open2 decide
+    for (const AVPixelFormat* p = codec->pix_fmts; *p != AV_PIX_FMT_NONE; ++p)
+        if (*p == AV_PIX_FMT_YUV420P) return true;
+    return false;
 }
 
 struct Session {
@@ -123,26 +145,52 @@ ExportResult runExport(ExportSettings s, Session& c, const ExportProgress& progr
     rc = avformat_alloc_output_context2(&c.out, nullptr, "mp4", s.output.c_str());
     if (rc < 0 || !c.out) return fail("cannot create an MP4 muxer");
 
-    const char* encoderName = pickH264Encoder();
-    if (!encoderName)
-        return fail(
-            "no LGPL-compatible H.264 encoder in this FFmpeg build (looked for libopenh264). "
-            "Build FFmpeg with libopenh264, or configure with -DCLIPFORGE_ALLOW_GPL_ENCODERS=ON "
-            "to use libx264 and accept GPL terms.");
-    const AVCodec* vcodec = avcodec_find_encoder_by_name(encoderName);
-    c.vEnc = avcodec_alloc_context3(vcodec);
-    if (!c.vEnc) return fail("cannot allocate the H.264 encoder");
-    c.vEnc->width = W;
-    c.vEnc->height = H;
-    c.vEnc->time_base = AVRational{1, fps};
-    c.vEnc->framerate = AVRational{fps, 1};
-    c.vEnc->pix_fmt = AV_PIX_FMT_YUV420P;
-    c.vEnc->bit_rate = int64_t(s.videoBitrateKbps) * 1000;
-    c.vEnc->gop_size = fps * 2;
-    c.vEnc->max_b_frames = 0;
-    if (c.out->oformat->flags & AVFMT_GLOBALHEADER) c.vEnc->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
-    rc = avcodec_open2(c.vEnc, vcodec, nullptr);
-    if (rc < 0) return fail(std::string("cannot open the encoder ") + encoderName + ": " + avError(rc));
+    // ---- the H.264 encoder ------------------------------------------------
+    // Every candidate is tried in turn. One that this FFmpeg does not carry, or
+    // that cannot take planar frames, or that refuses to open, is skipped and
+    // named in the error if nothing else works - so a phone that cannot give us
+    // MediaCodec still exports, and the log says which encoder it used.
+    const AVCodec* vcodec = nullptr;
+    std::string encoderName;
+    std::string skipped;
+    for (const std::string& candidate : h264Candidates()) {
+        const AVCodec* codec = avcodec_find_encoder_by_name(candidate.c_str());
+        if (!codec) {
+            skipped += candidate + " is not in this FFmpeg build; ";
+            continue;
+        }
+        if (!encoderTakesPlanarFrames(codec)) {
+            skipped += candidate + " wants hardware frames; ";
+            continue;
+        }
+        c.vEnc = avcodec_alloc_context3(codec);
+        if (!c.vEnc) {
+            skipped += candidate + " could not be allocated; ";
+            continue;
+        }
+        c.vEnc->width = W;
+        c.vEnc->height = H;
+        c.vEnc->time_base = AVRational{1, fps};
+        c.vEnc->framerate = AVRational{fps, 1};
+        c.vEnc->pix_fmt = AV_PIX_FMT_YUV420P;
+        c.vEnc->bit_rate = int64_t(s.videoBitrateKbps) * 1000;
+        c.vEnc->gop_size = fps * 2;
+        c.vEnc->max_b_frames = 0;
+        if (c.out->oformat->flags & AVFMT_GLOBALHEADER) c.vEnc->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+        rc = avcodec_open2(c.vEnc, codec, nullptr);
+        if (rc < 0) {
+            skipped += candidate + " failed to open (" + avError(rc) + "); ";
+            avcodec_free_context(&c.vEnc);
+            continue;
+        }
+        vcodec = codec;
+        encoderName = candidate;
+        break;
+    }
+    if (!vcodec)
+        return fail("no usable H.264 encoder: " + skipped +
+                    "build FFmpeg with libopenh264, or configure with "
+                    "-DCLIPFORGE_ALLOW_GPL_ENCODERS=ON to use libx264 and accept GPL terms.");
 
     AVStream* ovst = avformat_new_stream(c.out, nullptr);
     if (!ovst) return fail("cannot add the output video stream");

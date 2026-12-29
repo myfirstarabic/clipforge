@@ -266,7 +266,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/android-deps
-          key: android-deps-arm64-api26-v3-${{ runner.os }}
+          key: android-deps-arm64-api26-v4-${{ runner.os }}
 
       - name: Cross-compile FFmpeg, libass, freetype, fribidi and openh264 for arm64
         if: steps.android-deps-cache.outputs.cache-hit != 'true'
@@ -314,6 +314,16 @@ jobs:
           file "$tool"
           file "$tool" | grep -q aarch64 || { echo "::error::clipforge_export is not an arm64 binary"; exit 1; }
           echo "arm64 export tool: $tool"
+          # The Android FFmpeg has to carry FFmpeg's MediaCodec wrapper, or the
+          # export silently stays on the CPU encoder. The codec name lives in
+          # the encoder struct inside libavcodec, so the string is the evidence.
+          avcodec_so=$(find build-android -name libavcodec.so | head -1)
+          if [ -z "$avcodec_so" ]; then echo "::error::libavcodec.so was not staged"; exit 1; fi
+          if ! strings "$avcodec_so" | grep -qx h264_mediacodec; then
+            echo "::error::this FFmpeg has no h264_mediacodec encoder: MediaCodec is not wired"
+            exit 1
+          fi
+          echo "encoder: h264_mediacodec is inside libavcodec"
           for lib in libavcodec.so libavformat.so libavutil.so libswscale.so libswresample.so; do
             if ! unzip -l "$apk" | grep -q "lib/arm64-v8a/$lib"; then
               echo "::error::$lib is not inside the APK"

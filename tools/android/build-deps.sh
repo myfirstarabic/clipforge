@@ -141,11 +141,12 @@ fetch "https://ffmpeg.org/releases/ffmpeg-${FFMPEG}.tar.xz" "ffmpeg-${FFMPEG}"
     --disable-avdevice --disable-avfilter --disable-postproc --disable-network --disable-autodetect \
     --disable-everything --enable-swscale --enable-swresample \
     --enable-libopenh264 \
+    --enable-jni --enable-mediacodec --enable-encoder=h264_mediacodec \
     --enable-decoder=h264,hevc,mpeg4,aac,mp3,opus,vorbis,flac,pcm_s16le \
     --enable-parser=h264,hevc,mpeg4video,aac,opus,vorbis \
     --enable-demuxer=mov,matroska,mp3,ogg,wav,flac,h264,hevc \
     --enable-muxer=mp4,mov \
-    --enable-encoder=libopenh264,aac \
+    --enable-encoder=libopenh264,aac,h264_mediacodec \
     --enable-protocol=file \
     --extra-libs="-lc++_static -lc++abi" \
     --enable-shared --disable-static --enable-pic \

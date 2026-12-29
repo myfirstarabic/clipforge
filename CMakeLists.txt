@@ -76,6 +76,9 @@ if(CLIPFORGE_WITH_MEDIA AND ANDROID AND CLIPFORGE_ANDROID_DEPS)
     src/media/media.cpp
     src/render/subtitle_renderer.cpp
     src/render/export.cpp)
+  # The Android FFmpeg is built with --enable-mediacodec, so the export asks for
+  # the platform encoder first and falls back to openh264 when a device refuses.
+  target_compile_definitions(clipforge_media PRIVATE CLIPFORGE_HAVE_MEDIACODEC=1)
   target_include_directories(clipforge_media PUBLIC ${_deps}/include)
   target_link_libraries(clipforge_media PUBLIC clipforge_engine
     ${_deps}/lib/libass.a
