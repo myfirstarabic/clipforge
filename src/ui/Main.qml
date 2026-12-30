@@ -5,17 +5,24 @@ import QtQuick.Layouts
 import QtQuick.Dialogs
 import QtMultimedia
 
-// ClipForge Studio 0.2 - QML shell.
-// Everything here talks to the engine through the Controller; no editing logic
-// lives in QML.
+// ClipForge Studio - QML shell.
+//
+// Everything here talks to the engine through the Controller; no editing logic lives
+// in QML. The shape is: a fixed bar at the top for the project, a fixed bar at the
+// bottom for the export, and in between the preview, the timeline strip and one of
+// three tabs. Nothing on this page scrolls as a whole - only the list inside the tab
+// that needs it - so on a 430x880 phone every control is reachable without dragging
+// the page.
 ApplicationWindow {
     id: win
     visible: true
     width: 430
     height: 880
-    title: "ClipForge Studio 0.2"
+    title: "ClipForge Studio"
     Material.theme: Material.Dark
 
+    // A tablet or a desktop window gets the strip on top and the tools beside it.
+    readonly property bool wide: width >= 720
     property var clip: null
     property url pending
     property int trackId: app.currentTrack
@@ -66,133 +73,54 @@ ApplicationWindow {
     FileDialog { id: srtOut; fileMode: FileDialog.SaveFile; defaultSuffix: "srt"; onAccepted: app.exportSubtitles(selectedFile) }
     FileDialog { id: projectIn; nameFilters: ["ClipForge project (*.cfs)"]; onAccepted: app.openProject(selectedFile) }
     FileDialog { id: projectOut; fileMode: FileDialog.SaveFile; defaultSuffix: "cfs"; onAccepted: app.saveProject(selectedFile) }
+    FileDialog {
+        id: exportDialog
+        title: "تصدير MP4"
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "mp4"
+        nameFilters: ["فيديو MP4 (*.mp4)"]
+        onAccepted: app.exportTimeline(selectedFile)
+    }
 
-    ColumnLayout {
-        anchors.fill: parent
-        anchors.margins: 8
-        spacing: 6
-
-        VideoOutput {
-            id: screen
-            Layout.fillWidth: true
-            Layout.preferredHeight: 240
+    // ---- top bar: the project ---------------------------------------------
+    header: ToolBar {
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 12
+            anchors.rightMargin: 8
             Label {
-                anchors { bottom: parent.bottom; horizontalCenter: parent.horizontalCenter }
-                width: parent.width
-                wrapMode: Text.Wrap
-                horizontalAlignment: Text.AlignHCenter
-                font.pixelSize: 20
-                style: Text.Outline
-                styleColor: "black"
-                text: win.clip ? app.subtitleAt(win.at) : ""
+                text: "ClipForge"
+                font.bold: true
+                font.pixelSize: 18
             }
-        }
-
-        RowLayout {
-            Layout.fillWidth: true
-            Label { text: "الوقت " + (win.at / 1000).toFixed(2) + "s" }
+            Label {
+                text: app.duration > 0 ? (app.duration / 1000).toFixed(1) + " ثانية" : "مشروع فاضي"
+                opacity: 0.6
+                Layout.leftMargin: 8
+            }
             Item { Layout.fillWidth: true }
-            Label { text: app.message; color: Material.accent }
-        }
-
-        Slider {
-            Layout.fillWidth: true
-            from: 0
-            to: Math.max(1, app.duration)
-            value: app.playhead
-            onMoved: app.setPlayhead(value)
-        }
-
-        // --- timeline strip ----------------------------------------------
-        // The clips where they actually sit: rows per track, blocks with names,
-        // drag to move, edges to trim, and the export range drawn on it.
-        TimelineView {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 250
-            app: app
-        }
-
-        // --- export ------------------------------------------------------
-        // The whole timeline, with the settings below, exported with the project's
-        // subtitles burned in. The work runs on its own thread, so the interface
-        // keeps updating and Cancel really stops it.
-        GroupBox {
-            Layout.fillWidth: true
-            title: "إعدادات التصدير"
-            visible: app.exportAvailable
-            ColumnLayout {
-                Layout.fillWidth: true
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    Label { text: "المقاس" }
-                    ComboBox {
-                        id: sizeBox
-                        Layout.fillWidth: true
-                        model: ["مقاس المصدر", "1080p", "720p", "480p", "360p"]
-                        currentIndex: 0
-                        onActivated: {
-                            const sizes = [[0,0],[1920,1080],[1280,720],[854,480],[640,360]];
-                            app.exportWidth = sizes[currentIndex][0];
-                            app.exportHeight = sizes[currentIndex][1];
-                        }
-                    }
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    Label { text: "معدّل الإطارات" }
-                    ComboBox {
-                        id: fpsBox
-                        Layout.fillWidth: true
-                        model: ["25", "30", "60"]
-                        currentIndex: 0
-                        onActivated: app.exportFps = parseInt(model[currentIndex])
-                    }
-                    Label { text: "الجودة (kbps)" }
-                    SpinBox {
-                        from: 500
-                        to: 20000
-                        stepSize: 500
-                        value: app.exportBitrate
-                        onValueModified: app.exportBitrate = value
-                    }
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    CheckBox {
-                        text: "المخطط الزمني كله"
-                        checked: app.exportWholeTimeline
-                        onToggled: app.exportWholeTimeline = checked
-                    }
-                    Label { text: "من (ms)" }
-                    SpinBox {
-                        from: 0
-                        to: Math.max(0, app.duration)
-                        stepSize: 100
-                        value: app.exportStartMs
-                        enabled: !app.exportWholeTimeline
-                        onValueModified: app.exportStartMs = value
-                    }
-                    Label { text: "إلى (ms)" }
-                    SpinBox {
-                        from: 0
-                        to: Math.max(0, app.duration)
-                        stepSize: 100
-                        value: app.exportEndMs > 0 ? app.exportEndMs : app.duration
-                        enabled: !app.exportWholeTimeline
-                        onValueModified: app.exportEndMs = value
-                    }
+            Button { text: "فتح"; flat: true; onClicked: projectIn.open() }
+            Button {
+                text: "حفظ"
+                flat: true
+                onClicked: {
+                    if (Qt.platform.os === "android") app.saveProject("")
+                    else projectOut.open()
                 }
             }
         }
+    }
 
+    // ---- bottom bar: the export -------------------------------------------
+    footer: ToolBar {
         RowLayout {
-            Layout.fillWidth: true
+            anchors.fill: parent
+            anchors.leftMargin: 8
+            anchors.rightMargin: 8
             visible: app.exportAvailable
             Button {
-                text: "تصدير المخطط الزمني"
+                text: "تصدير"
+                highlighted: true
                 enabled: !app.exporting && app.duration > 0
                 onClicked: {
                     // Android has no usable save dialog for this: it answers with a
@@ -203,6 +131,11 @@ ApplicationWindow {
                     else
                         exportDialog.open()
                 }
+            }
+            Button {
+                text: "إعدادات"
+                flat: true
+                onClicked: settingsDialog.open()
             }
             Button {
                 text: "إلغاء"
@@ -219,186 +152,352 @@ ApplicationWindow {
             Label {
                 text: app.exportMessage
                 opacity: 0.8
+                elide: Text.ElideRight
                 Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                visible: app.exportMessage !== ""
+                Layout.maximumWidth: 260
+                visible: app.exportMessage !== "" && !app.exporting
             }
         }
+    }
 
-        FileDialog {
-            id: exportDialog
-            title: "تصدير MP4"
-            fileMode: FileDialog.SaveFile
-            defaultSuffix: "mp4"
-            nameFilters: ["فيديو MP4 (*.mp4)"]
-            onAccepted: app.exportTimeline(selectedFile)
-        }
-
-        // --- tracks ------------------------------------------------------
-        RowLayout {
-            Layout.fillWidth: true
-            ComboBox {
+    // Export settings, out of the way until asked for.
+    Dialog {
+        id: settingsDialog
+        title: "إعدادات التصدير"
+        modal: true
+        width: Math.min(win.width - 32, 420)
+        x: (win.width - width) / 2
+        y: 80
+        standardButtons: Dialog.Close
+        ColumnLayout {
+            width: parent.width
+            RowLayout {
                 Layout.fillWidth: true
-                model: app.tracks
-                textRole: "name"
-                valueRole: "id"
-                onActivated: { win.trackId = currentValue; app.currentTrack = currentValue }
-                Component.onCompleted: currentIndex = 0
+                Label { text: "المقاس" }
+                ComboBox {
+                    id: sizeBox
+                    Layout.fillWidth: true
+                    model: ["مقاس المصدر", "1080p", "720p", "480p", "360p"]
+                    currentIndex: 0
+                    onActivated: {
+                        const sizes = [[0,0],[1920,1080],[1280,720],[854,480],[640,360]];
+                        app.exportWidth = sizes[currentIndex][0];
+                        app.exportHeight = sizes[currentIndex][1];
+                    }
+                }
             }
-            Button { text: "+V"; onClicked: app.addTrack("video") }
-            Button { text: "+A"; onClicked: app.addTrack("audio") }
-            Button { text: "+S"; onClicked: app.addTrack("subtitle") }
-            Button {
-                text: "قفل"
-                onClicked: if (win.trackId > 0) app.toggleTrackLock(win.trackId)
+            RowLayout {
+                Layout.fillWidth: true
+                Label { text: "الإطارات/ث" }
+                ComboBox {
+                    id: fpsBox
+                    Layout.fillWidth: true
+                    model: ["25", "30", "60"]
+                    currentIndex: 0
+                    onActivated: app.exportFps = parseInt(model[currentIndex])
+                }
+                Label { text: "kbps" }
+                SpinBox {
+                    from: 500
+                    to: 20000
+                    stepSize: 500
+                    value: app.exportBitrate
+                    onValueModified: app.exportBitrate = value
+                }
+            }
+            CheckBox {
+                text: "المخطط الزمني كله"
+                checked: app.exportWholeTimeline
+                onToggled: app.exportWholeTimeline = checked
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Label { text: "من (ms)" }
+                SpinBox {
+                    Layout.fillWidth: true
+                    from: 0
+                    to: Math.max(0, app.duration)
+                    stepSize: 100
+                    value: app.exportStartMs
+                    enabled: !app.exportWholeTimeline
+                    onValueModified: app.exportStartMs = value
+                }
+                Label { text: "إلى (ms)" }
+                SpinBox {
+                    Layout.fillWidth: true
+                    from: 0
+                    to: Math.max(0, app.duration)
+                    stepSize: 100
+                    value: app.exportEndMs > 0 ? app.exportEndMs : app.duration
+                    enabled: !app.exportWholeTimeline
+                    onValueModified: app.exportEndMs = value
+                }
             }
         }
+    }
 
-        // --- clips on the selected track ---------------------------------
-        ListView {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 78
-            orientation: ListView.Horizontal
-            spacing: 3
-            clip: true
-            model: win.trackClips
-            delegate: Button {
-                required property var modelData
-                width: Math.max(72, modelData.dur / 60)
-                height: 70
-                highlighted: win.clip !== null && win.clip.id === modelData.id
-                text: (modelData.name.length > 0 ? modelData.name : ("#" + modelData.id))
-                      + "\n" + (modelData.dur / 1000).toFixed(1) + "s"
-                onClicked: win.select(modelData)
-            }
-            Label {
-                anchors.centerIn: parent
-                visible: win.trackClips.length === 0
-                text: "لا مقاطع في هذا المسار"
-                opacity: 0.6
-            }
-        }
+    // ---- the body ----------------------------------------------------------
+    // A GridLayout, because the phone wants one column and a wide window wants two,
+    // and that is a change of direction rather than of content.
+    GridLayout {
+        anchors.fill: parent
+        anchors.margins: 8
+        columns: win.wide ? 2 : 1
+        rowSpacing: 8
+        columnSpacing: 8
 
-        // --- clip actions ------------------------------------------------
-        Flow {
-            Layout.fillWidth: true
-            spacing: 4
-            Button { text: "فيديو +"; onClicked: video.open() }
-            Button {
-                text: player.playing ? "إيقاف" : "تشغيل"
-                enabled: win.clip !== null
-                onClicked: player.playing ? player.pause() : player.play()
-            }
-            Button {
-                text: "تقسيم"
-                enabled: win.clip !== null
-                onClicked: app.splitClip(win.clip.id, app.snapTime(win.at))
-            }
-            Button { text: "تقسيم عند المؤشر"; onClicked: app.splitAtPlayhead() }
-            Button {
-                text: "حذف"
-                enabled: win.clip !== null
-                onClicked: app.removeClip(win.clip.id)
-            }
-            Button {
-                text: "حذف وإغلاق"
-                enabled: win.clip !== null
-                onClicked: app.rippleDelete(win.clip.id)
-            }
-            Button {
-                text: "قص البداية"
-                enabled: win.clip !== null
-                onClicked: app.trimStart(win.clip.id, app.snapTime(win.at))
-            }
-            Button {
-                text: "قص النهاية"
-                enabled: win.clip !== null
-                onClicked: app.trimEnd(win.clip.id, app.snapTime(win.at))
-            }
-            Button {
-                text: "نقل للمؤشر"
-                enabled: win.clip !== null
-                onClicked: app.moveClip(win.clip.id, app.snapTime(app.playhead))
-            }
-            Button { text: "تراجع"; enabled: app.canUndo; onClicked: app.undo() }
-            Button { text: "إعادة"; enabled: app.canRedo; onClicked: app.redo() }
-        }
-
-        // --- subtitles ---------------------------------------------------
-        RowLayout {
-            Layout.fillWidth: true
-            Label { text: "الترجمة (" + app.subtitles.length + ")"; font.bold: true }
-            Item { Layout.fillWidth: true }
-            Label { text: app.canUndo ? app.undoLabel : ""; opacity: 0.6 }
-        }
-
-        ListView {
+        // Left column: what you are cutting, and the strip you cut it on.
+        ColumnLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            clip: true
-            model: app.subtitles
-            delegate: ItemDelegate {
-                required property var modelData
-                required property int index
-                width: ListView.view.width
-                onClicked: app.setPlayhead(modelData.start)
-                contentItem: Column {
-                    spacing: 2
-                    Label {
-                        text: (modelData.start / 1000).toFixed(2) + " → " + (modelData.end / 1000).toFixed(2)
-                        font.pixelSize: 11
-                        opacity: 0.7
+            Layout.preferredHeight: win.wide ? win.height : win.height * 0.62
+            spacing: 6
+
+            VideoOutput {
+                id: screen
+                Layout.fillWidth: true
+                Layout.fillHeight: win.wide
+                Layout.preferredHeight: win.wide ? 0 : Math.max(120, win.height * 0.22)
+                Layout.minimumHeight: 110
+                Label {
+                    anchors { bottom: parent.bottom; horizontalCenter: parent.horizontalCenter }
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    horizontalAlignment: Text.AlignHCenter
+                    font.pixelSize: 20
+                    style: Text.Outline
+                    styleColor: "black"
+                    text: win.clip ? app.subtitleAt(win.at) : ""
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Label { text: (win.at / 1000).toFixed(2) + "s" }
+                Slider {
+                    Layout.fillWidth: true
+                    from: 0
+                    to: Math.max(1, app.duration)
+                    value: app.playhead
+                    onMoved: app.setPlayhead(value)
+                }
+                Label { text: (app.duration / 1000).toFixed(2) + "s"; opacity: 0.6 }
+            }
+
+            // The strip: fixed share of the screen, full width, always visible.
+            TimelineView {
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.max(170, Math.min(300, win.height * 0.33))
+                app: app
+            }
+
+            // Cut tools sit directly under the strip they act on.
+            Flow {
+                Layout.fillWidth: true
+                spacing: 4
+                Button { text: "فيديو +"; onClicked: video.open() }
+                Button {
+                    text: player.playing ? "إيقاف" : "تشغيل"
+                    enabled: win.clip !== null
+                    onClicked: player.playing ? player.pause() : player.play()
+                }
+                Button {
+                    text: "تقسيم"
+                    enabled: win.clip !== null
+                    onClicked: app.splitClip(win.clip.id, app.snapTime(win.at))
+                }
+                Button { text: "تقسيم عند المؤشر"; onClicked: app.splitAtPlayhead() }
+                Button {
+                    text: "حذف"
+                    enabled: win.clip !== null
+                    onClicked: app.removeClip(win.clip.id)
+                }
+                Button {
+                    text: "حذف وإغلاق"
+                    enabled: win.clip !== null
+                    onClicked: app.rippleDelete(win.clip.id)
+                }
+                Button {
+                    text: "قص البداية"
+                    enabled: win.clip !== null
+                    onClicked: app.trimStart(win.clip.id, app.snapTime(win.at))
+                }
+                Button {
+                    text: "قص النهاية"
+                    enabled: win.clip !== null
+                    onClicked: app.trimEnd(win.clip.id, app.snapTime(win.at))
+                }
+                Button {
+                    text: "نقل للمؤشر"
+                    enabled: win.clip !== null
+                    onClicked: app.moveClip(win.clip.id, app.snapTime(app.playhead))
+                }
+                Button { text: "تراجع"; enabled: app.canUndo; onClicked: app.undo() }
+                Button { text: "إعادة"; enabled: app.canRedo; onClicked: app.redo() }
+            }
+        }
+
+        // Right column (or the rest of the phone): tracks, clips, subtitles.
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.preferredHeight: win.wide ? win.height : win.height * 0.38
+            spacing: 6
+
+            RowLayout {
+                Layout.fillWidth: true
+                ComboBox {
+                    Layout.fillWidth: true
+                    model: app.tracks
+                    textRole: "name"
+                    valueRole: "id"
+                    onActivated: { win.trackId = currentValue; app.currentTrack = currentValue }
+                    Component.onCompleted: currentIndex = 0
+                }
+                Button { text: "+V"; onClicked: app.addTrack("video") }
+                Button { text: "+A"; onClicked: app.addTrack("audio") }
+                Button { text: "+S"; onClicked: app.addTrack("subtitle") }
+                Button {
+                    text: "قفل"
+                    onClicked: if (win.trackId > 0) app.toggleTrackLock(win.trackId)
+                }
+            }
+
+            TabBar {
+                id: tabs
+                Layout.fillWidth: true
+                TabButton { text: "المقاطع" }
+                TabButton { text: "الترجمة" }
+                TabButton { text: "المشروع" }
+            }
+
+            StackLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                currentIndex: tabs.currentIndex
+
+                // --- the clips on the selected track -------------------------
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    ListView {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        spacing: 3
+                        model: win.trackClips
+                        delegate: ItemDelegate {
+                            required property var modelData
+                            width: ListView.view.width
+                            highlighted: win.clip !== null && win.clip.id === modelData.id
+                            text: (modelData.name.length > 0 ? modelData.name : ("#" + modelData.id))
+                                  + "   " + (modelData.dur / 1000).toFixed(1) + "s"
+                                  + "   @" + (modelData.start / 1000).toFixed(1) + "s"
+                            onClicked: win.select(modelData)
+                        }
+                        Label {
+                            anchors.centerIn: parent
+                            visible: win.trackClips.length === 0
+                            text: "لا مقاطع في هذا المسار"
+                            opacity: 0.6
+                        }
+                    }
+                }
+
+                // --- subtitles ----------------------------------------------
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 4
+                        Button { text: "استيراد"; onClicked: srtIn.open() }
+                        Button {
+                            text: "تصدير"
+                            onClicked: {
+                                if (Qt.platform.os === "android") app.exportSubtitles("")
+                                else srtOut.open()
+                            }
+                        }
+                        Button { text: "-0.5s"; onClicked: app.shiftSubtitles(-500) }
+                        Button { text: "+0.5s"; onClicked: app.shiftSubtitles(500) }
+                        Button { text: "تقسيم"; onClicked: app.splitSubtitlesAtPlayhead() }
+                        Button { text: "دمج"; onClicked: app.mergeSubtitles(120) }
+                        Button { text: "تقييد"; onClicked: app.clampSubtitles(0, app.duration) }
+                        Button { text: "ترقيم"; onClicked: app.renumberSubtitles() }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Label { text: "الترجمة (" + app.subtitles.length + ")"; font.bold: true }
+                        Item { Layout.fillWidth: true }
+                        Label { text: app.canUndo ? app.undoLabel : ""; opacity: 0.6; elide: Text.ElideRight }
+                    }
+                    ListView {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        model: app.subtitles
+                        delegate: ItemDelegate {
+                            required property var modelData
+                            required property int index
+                            width: ListView.view.width
+                            onClicked: app.setPlayhead(modelData.start)
+                            contentItem: Column {
+                                spacing: 2
+                                Label {
+                                    text: (modelData.start / 1000).toFixed(2) + " → " + (modelData.end / 1000).toFixed(2)
+                                    font.pixelSize: 11
+                                    opacity: 0.7
+                                }
+                                Label {
+                                    text: modelData.text
+                                    wrapMode: Text.Wrap
+                                    width: ListView.view.width - 24
+                                    horizontalAlignment: modelData.rtl ? Text.AlignRight : Text.AlignLeft
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // --- the project --------------------------------------------
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    spacing: 6
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 4
+                        Button { text: "فتح مشروع"; onClicked: projectIn.open() }
+                        Button {
+                            text: "حفظ نسخة"
+                            onClicked: {
+                                if (Qt.platform.os === "android") app.saveProject("")
+                                else projectOut.open()
+                            }
+                        }
+                        Button {
+                            text: "ربط الملفات الناقصة"
+                            enabled: app.missingMedia.length > 0
+                            onClicked: app.relinkMissing()
+                        }
                     }
                     Label {
-                        text: modelData.text
+                        Layout.fillWidth: true
                         wrapMode: Text.Wrap
-                        width: ListView.view.width - 24
-                        horizontalAlignment: modelData.rtl ? Text.AlignRight : Text.AlignLeft
+                        opacity: 0.7
+                        text: app.missingMedia.length > 0
+                              ? (app.missingMedia.length + " ملف ناقص: " + app.missingMedia.join("، "))
+                              : "كل الملفات موجودة."
                     }
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        opacity: 0.7
+                        text: "المسارات: " + app.tracks.length + "   المقاطع: " + app.clips.length
+                    }
+                    Item { Layout.fillHeight: true }
                 }
-            }
-        }
-
-        Flow {
-            Layout.fillWidth: true
-            spacing: 4
-            Button { text: "استيراد ترجمة"; onClicked: srtIn.open() }
-            Button {
-                text: "تصدير ترجمة"
-                // Android has no usable save dialog here; the file goes to
-                // Documents/ClipForge and the message says where.
-                onClicked: {
-                    if (Qt.platform.os === "android") app.exportSubtitles("")
-                    else srtOut.open()
-                }
-            }
-            Button { text: "-0.5s"; onClicked: app.shiftSubtitles(-500) }
-            Button { text: "+0.5s"; onClicked: app.shiftSubtitles(500) }
-            Button { text: "تقسيم الترجمة"; onClicked: app.splitSubtitlesAtPlayhead() }
-            Button { text: "دمج المتلاصقة"; onClicked: app.mergeSubtitles(120) }
-            Button { text: "تقييد للنهاية"; onClicked: app.clampSubtitles(0, app.duration) }
-            Button { text: "ترقيم"; onClicked: app.renumberSubtitles() }
-        }
-
-        Flow {
-            Layout.fillWidth: true
-            spacing: 4
-            Button {
-                text: "حفظ المشروع"
-                onClicked: {
-                    if (Qt.platform.os === "android") app.saveProject("")
-                    else projectOut.open()
-                }
-            }
-            Button { text: "فتح مشروع"; onClicked: projectIn.open() }
-            Button {
-                text: "ربط الملفات الناقصة"
-                enabled: app.missingMedia.length > 0
-                onClicked: app.relinkMissing()
-            }
-            Label {
-                text: app.missingMedia.length > 0 ? (app.missingMedia.length + " ملف ناقص") : ""
-                color: "orange"
             }
         }
     }
