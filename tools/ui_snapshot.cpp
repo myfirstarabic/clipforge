@@ -172,7 +172,11 @@ int main(int argc, char** argv) {
     };
     bool ok = true;
     for (const auto& shot : shots) {
-        window->resize(shot.first);
+        // Through the QML properties, not resize(): the window can be resized without
+        // ApplicationWindow.width/height following, and then every binding that depends
+        // on them lays the page out for the size before last.
+        window->setProperty("width", shot.first.width());
+        window->setProperty("height", shot.first.height());
         // Long enough for the resize to reach the window and the QML bindings that
         // depend on its height to re-run: at 700 ms the desktop image was laid out for
         // the previous size and the preview was a third of the screen too tall.
