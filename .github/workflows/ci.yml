@@ -479,12 +479,112 @@ jobs:
           done
           echo "the icon is declared, adaptive, monochrome, and present at every density"
 
-      - name: Upload the signed APK
+      - name: Upload the arm64 APK
         uses: actions/upload-artifact@v4
         with:
           name: clipforge-apk
           path: ClipForge-*-arm64-debug.apk
           if-no-files-found: error
+
+      # ---------------------------------------------------------------------
+      # The same application for the other two ABIs, then one APK carrying all
+      # three. An arm64-only APK cannot be installed on a 32-bit phone or an
+      # x86_64 emulator, and there was no way to tell which one Mahmoud has.
+      # ---------------------------------------------------------------------
+      - name: Cache the armeabi-v7a media dependencies
+        id: v7a-deps-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/android-deps-v7a
+          key: android-deps-v7a-api26-v1-${{ runner.os }}
+
+      - name: Cross-compile the media stack for armeabi-v7a
+        if: steps.v7a-deps-cache.outputs.cache-hit != 'true'
+        env:
+          ANDROID_NDK_ROOT: ${{ env.ANDROID_SDK_ROOT }}/ndk/${{ env.ANDROID_NDK_VERSION }}
+        run: bash tools/android/build-deps.sh "$GITHUB_WORKSPACE/android-deps-v7a" 26 armeabi-v7a
+
+      - name: Build the armeabi-v7a APK
+        run: |
+          cmake -S . -B build-v7a -G Ninja \
+            -DCLIPFORGE_ANDROID_DEPS="$GITHUB_WORKSPACE/android-deps-v7a" \
+            -DCMAKE_TOOLCHAIN_FILE="$HOME/Qt/$QT_ANDROID_VERSION/$QT_ANDROID_ARCH/lib/cmake/Qt6/qt.toolchain.cmake" \
+            -DQT_HOST_PATH="$HOME/Qt/$QT_ANDROID_VERSION/gcc_64" \
+            -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
+            -DANDROID_PLATFORM=android-34 \
+            -DANDROID_ABI=armeabi-v7a \
+            -DQT_ANDROID_ABIS=armeabi-v7a \
+            -DANDROID_NDK_ROOT="$ANDROID_SDK_ROOT/ndk/$ANDROID_NDK_VERSION" \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-v7a --parallel
+          find build-v7a -name '*.apk'
+
+      - name: Cache the x86_64 media dependencies
+        id: x86-deps-cache-apk
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/android-deps-x86_64
+          key: android-deps-x86_64-api26-v1-${{ runner.os }}
+
+      - name: Cross-compile the media stack for x86_64
+        if: steps.x86-deps-cache-apk.outputs.cache-hit != 'true'
+        env:
+          ANDROID_NDK_ROOT: ${{ env.ANDROID_SDK_ROOT }}/ndk/${{ env.ANDROID_NDK_VERSION }}
+        run: bash tools/android/build-deps.sh "$GITHUB_WORKSPACE/android-deps-x86_64" 26 x86_64
+
+      - name: Build the x86_64 APK
+        run: |
+          cmake -S . -B build-x86-apk -G Ninja \
+            -DCLIPFORGE_ANDROID_DEPS="$GITHUB_WORKSPACE/android-deps-x86_64" \
+            -DCMAKE_TOOLCHAIN_FILE="$HOME/Qt/$QT_ANDROID_VERSION/$QT_ANDROID_ARCH/lib/cmake/Qt6/qt.toolchain.cmake" \
+            -DQT_HOST_PATH="$HOME/Qt/$QT_ANDROID_VERSION/gcc_64" \
+            -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
+            -DANDROID_PLATFORM=android-34 \
+            -DANDROID_ABI=x86_64 \
+            -DQT_ANDROID_ABIS=x86_64 \
+            -DANDROID_NDK_ROOT="$ANDROID_SDK_ROOT/ndk/$ANDROID_NDK_VERSION" \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-x86-apk --parallel
+          find build-x86-apk -name '*.apk'
+
+      - name: Merge the three ABIs into one APK and sign it
+        run: |
+          BT="$ANDROID_SDK_ROOT/build-tools/34.0.0"
+          base=$(find build-android -name '*.apk' | head -1)
+          v7a=$(find build-v7a -name '*.apk' | head -1)
+          x86=$(find build-x86-apk -name '*.apk' | head -1)
+          echo "base: $base"; echo "v7a: $v7a"; echo "x86_64: $x86"
+          python3 tools/merge_abis.py --base "$base" --extra "$v7a" "$x86" --out universal-unsigned.apk
+          "$BT/zipalign" -f -p 4 universal-unsigned.apk universal-aligned.apk
+          "$BT/apksigner" sign --ks debug.keystore --ks-pass pass:android --key-pass pass:android \
+            --out "ClipForge-${GITHUB_SHA:0:7}-universal-debug.apk" universal-aligned.apk
+          "$BT/apksigner" verify --print-certs "ClipForge-${GITHUB_SHA:0:7}-universal-debug.apk"
+          ls -l "ClipForge-${GITHUB_SHA:0:7}-universal-debug.apk"
+
+      - name: Prove the universal APK really carries all three
+        run: |
+          BT="$ANDROID_SDK_ROOT/build-tools/34.0.0"
+          apk="ClipForge-${GITHUB_SHA:0:7}-universal-debug.apk"
+          badging=$("$BT/aapt2" dump badging "$apk")
+          echo "$badging" | grep -E "package:|native-code|sdkVersion|targetSdkVersion"
+          for abi in arm64-v8a armeabi-v7a x86_64 ; do
+            if ! printf '%s' "$badging" | grep -q "$abi"; then
+              echo "::error::the universal APK does not carry $abi"
+              exit 1
+            fi
+            count=$(unzip -Z1 "$apk" | grep -c "^lib/$abi/")
+            echo "$abi: $count libraries"
+            if [ "$count" -lt 40 ]; then
+              echo "::error::$abi has only $count libraries, the media stack is not all there"
+              exit 1
+            fi
+          done
+          # Every .so has to be stored uncompressed, or Android cannot map it out of the APK.
+          if unzip -v "$apk" | grep "lib/.*\.so" | grep -q "Defl:N"; then
+            echo "::error::a native library is compressed inside the APK"
+            exit 1
+          fi
+          echo "all three ABIs present, every library stored" 
 
       - name: Publish the APK as a release asset
         if: github.ref == 'refs/heads/main'
@@ -548,8 +648,9 @@ jobs:
       - name: Install host tools for the dependency build
         run: |
           sudo apt-get update
+          # nasm: openh264's meson build and FFmpeg's x86 assembly both need it.
           sudo apt-get install -y --no-install-recommends \
-            build-essential cmake ninja-build pkg-config curl xz-utils
+            build-essential cmake ninja-build pkg-config curl xz-utils nasm
 
       - name: Cache the x86_64 media dependencies
         id: x86-deps-cache
