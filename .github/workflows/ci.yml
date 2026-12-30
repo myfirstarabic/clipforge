@@ -498,9 +498,12 @@ jobs:
       - name: Media headers and the tools to make test clips
         run: |
           sudo apt-get update -qq
+          # Qt Quick's CMake package needs OpenGL and xkbcommon on Linux; without
+          # them find_package(Qt6) fails quietly and the whole app is skipped.
           sudo apt-get install -y -qq --no-install-recommends \
             libavformat-dev libavcodec-dev libavutil-dev libswscale-dev \
-            libswresample-dev libass-dev ffmpeg fonts-dejavu-core fonts-noto-core
+            libswresample-dev libass-dev ffmpeg fonts-dejavu-core fonts-noto-core \
+            libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-dev libfontconfig1-dev
 
       - name: Configure
         run: |
