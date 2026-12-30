@@ -479,11 +479,13 @@ jobs:
           done
           echo "the icon is declared, adaptive, monochrome, and present at every density"
 
-      - name: Upload the arm64 APK
+      - name: Upload both APKs
         uses: actions/upload-artifact@v4
         with:
           name: clipforge-apk
-          path: ClipForge-*-arm64-debug.apk
+          path: |
+            ClipForge-*-arm64-debug.apk
+            ClipForge-*-universal-debug.apk
           if-no-files-found: error
 
       # ---------------------------------------------------------------------
@@ -592,11 +594,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           APK="ClipForge-${GITHUB_SHA:0:7}-arm64-debug.apk"
+          UNIVERSAL="ClipForge-${GITHUB_SHA:0:7}-universal-debug.apk"
           TAG="android-${GITHUB_SHA:0:7}"
-          gh release create "$TAG" "$APK" \
+          gh release create "$TAG" "$APK" "$UNIVERSAL" \
             --title "ClipForge Studio for Android - ${GITHUB_SHA:0:7}" \
-            --notes "Debug-signed arm64-v8a APK built by CI from commit ${GITHUB_SHA}. Media stack inside: FFmpeg 6.1.2 (LGPL, openh264), libass 0.17.2, freetype, fribidi, harfbuzz. Debug signature: Android will warn about an unknown developer." \
-            || gh release upload "$TAG" "$APK" --clobber
+            --notes "Debug-signed APK built by CI from commit ${GITHUB_SHA}. The universal one installs on arm64-v8a, armeabi-v7a and x86_64; the arm64 one is the same application for arm64 phones only. Media stack inside: FFmpeg 6.1.2 (LGPL, openh264), libass 0.17.2, freetype, fribidi, harfbuzz. Debug signature: Android will warn about an unknown developer." \
+            || gh release upload "$TAG" "$APK" "$UNIVERSAL" --clobber
           gh release view "$TAG" --json url -q .url
 
   # -------------------------------------------------------------------------
