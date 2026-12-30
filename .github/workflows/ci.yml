@@ -768,6 +768,7 @@ jobs:
             ui.xml
             labels.txt
             labels-after-tap.txt
+            dismiss.txt
             ui-after-tap.xml
             tap-target.txt
           if-no-files-found: warn

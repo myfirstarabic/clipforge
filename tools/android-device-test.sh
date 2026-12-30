@@ -88,11 +88,27 @@ echo "the application started and stayed up"
 # so the tap is skipped while one is in the way.
 adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
 adb pull /sdcard/ui.xml ui.xml >/dev/null 2>&1
+# The emulator's own System UI times out under software emulation and puts an "isn't
+# responding" dialog in front of the application. hide_error_dialogs does not suppress
+# it reliably. "Wait" dismisses it without killing anything, and the tree is read again
+# afterwards so the tap still has something real to aim at.
+if grep -qi "responding" ui.xml 2>/dev/null; then
+    echo "an ANR dialog is in front; pressing Wait"
+    python3 tools/pick_tap_target.py ui.xml "Wait" > dismiss.txt
+    cat dismiss.txt
+    if [ -s dismiss.txt ]; then
+        read -r dx dy dlabel < dismiss.txt
+        adb shell input tap "$dx" "$dy"
+        sleep 6
+        adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+        adb pull /sdcard/ui.xml ui.xml >/dev/null 2>&1
+        adb exec-out screencap -p > screen.png
+        echo "screen.png replaced with the screen after dismissing the dialog"
+    fi
+fi
+
 if [ ! -s ui.xml ]; then
     echo "no accessibility tree from the device; no tap performed"
-elif grep -qi "responding" ui.xml; then
-    echo "an ANR dialog is on screen; no tap performed"
-    grep -o 'text="[^"]*"' ui.xml | head -10
 else
     grep -o 'text="[^"]*"' ui.xml | head -40 > labels.txt
     echo "--- controls the system can see ---"

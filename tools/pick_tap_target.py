@@ -14,8 +14,9 @@ PREFERRED = ["المشروع", "المقاطع", "الترجمة", "فتح", "ح
 
 def main() -> int:
     if len(sys.argv) < 2:
-        print("usage: pick_tap_target.py <ui.xml>", file=sys.stderr)
+        print("usage: pick_tap_target.py <ui.xml> [exact label]", file=sys.stderr)
         return 2
+    wanted = sys.argv[2] if len(sys.argv) > 2 else None
     xml = open(sys.argv[1], encoding="utf-8", errors="replace").read()
 
     found = []
@@ -26,6 +27,13 @@ def main() -> int:
             continue
         x1, y1, x2, y2 = (int(bounds.group(i)) for i in range(1, 5))
         found.append((text.group(1).strip(), (x1 + x2) // 2, (y1 + y2) // 2))
+
+    if wanted is not None:
+        for label, cx, cy in found:
+            if label == wanted:
+                print(cx, cy, label)
+                return 0
+        return 0
 
     for want in PREFERRED:
         for label, cx, cy in found:
