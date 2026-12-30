@@ -335,6 +335,26 @@ and `SubtitleList::textAs(Format)` are the query surface a renderer needs, and
 the export uses the last of them directly. The engine was not changed to make
 export possible, which was the point of keeping it free of media code.
 
+## 6.5 Looking at the interface
+
+Nothing in this repository had ever displayed a window, and that hid a defect that
+made every build unusable: `Main.qml` assigned a property that does not exist, the QML
+component failed to load, `QQmlApplicationEngine` produced no root object and `main`
+returned 1 - the application started and closed in the same second, on every platform.
+
+The answer is `tools/ui_snapshot.cpp`, run by a CI job on every push: it loads the same
+QML with a project in it (two clips, a second video track, an audio track, subtitles),
+renders it with the software scene graph at three sizes and writes PNGs, which are
+checked for being real pictures and then uploaded. `qmllint` runs before it, so a wrong
+property name reports every error at once instead of one per run. What the job cannot
+do is press a button or play a video: it proves the interface loads and lays out, not
+that every control does what it says.
+
+The same trap caught the timeline strip. `TimelineView` declares a property called
+`app`, so `app: app` inside its declaration bound the property to itself: the strip had
+no tracks and drew nothing in every build, while compiling cleanly and looking correct
+in the source.
+
 ## 7. Platform layer
 
 ### 7.1 Android

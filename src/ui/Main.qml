@@ -264,6 +264,12 @@ ApplicationWindow {
                 Layout.maximumHeight: win.wide ? win.height * 0.42
                                                    : Math.max(96, win.height * 0.17)
                 Label {
+                    anchors.centerIn: parent
+                    visible: win.clip === null
+                    text: "اختر مقطعًا من القائمة لتعاينه"
+                    opacity: 0.45
+                }
+                Label {
                     anchors { bottom: parent.bottom; horizontalCenter: parent.horizontalCenter }
                     width: parent.width
                     wrapMode: Text.Wrap

@@ -146,6 +146,20 @@ The APK that job publishes:
   `apksigner verify` in the job. It installs; it cannot be updated by a build
   signed with another key, and Android will show an unknown-developer warning.
 
+## What the interface and the emulator jobs add
+
+Two jobs exist only because a crash on a phone could not otherwise be explained:
+
+- `Linux - interface snapshots (offscreen)` builds the application, lints the QML, loads
+  it with a project in it and renders three PNGs (430x880, 430x1900 and 1000x1300). It
+  proves the interface loads and lays out; it cannot press a button. The first time it
+  ran it found the QML error that had kept the window from ever appearing.
+- `Android - run the APK in an emulator (x86_64)` builds the application for x86_64,
+  signs it, installs it in an API 30 emulator, starts the activity and keeps logcat. It
+  fails on a FATAL EXCEPTION or on a process that is gone after 25 seconds. The
+  emulator has not yet booted successfully on the hosted runner; until it does, nothing
+  here is evidence that the application runs on Android.
+
 ## How it got there
 
 The failures below are the ones that taught something. Each one is a real defect

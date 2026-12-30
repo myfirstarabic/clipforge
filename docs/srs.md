@@ -211,8 +211,9 @@ export layer is proven by CI on Linux and Windows and only compiled on Android.
 
 | ID | Requirement | Status |
 | --- | --- | --- |
-| FR-UI1 | Arabic interface, right-to-left layout, Arabic subtitles aligned to the right. | Compiled: the QML uses Arabic labels and reads `hasRtl()` per cue. The layout itself has never been seen on a device. |
-| FR-UI2 | Timeline view with tracks, clips, playhead, zoom and scroll. | Built, never seen: `src/ui/TimelineView.qml` draws one row per track, each clip as a block with its name and length, a playhead you can click or drag, drag to move, edge drag to trim, a zoom slider, horizontal scrolling and the export in/out marks over the same rows. The Windows and Android jobs compile it; nobody has looked at it on a screen. |
+| FR-UI1 | Arabic interface, right-to-left layout, Arabic subtitles aligned to the right. | Built and seen: the interface is rendered offscreen in CI on every push and the images are inspected. Arabic shapes and joins correctly, the labels read right to left, and the cues align per `hasRtl()`. Seen in an image, still not on a device. |
+| FR-UI6 | A layout where every control is reachable on a 430x880 phone without scrolling the page. | Built and seen in the offscreen render: a fixed bar at the top with the project, a fixed bar at the bottom with the export, the preview, the strip at about a third of the height with the cut tools under it, and one of three tabs for the clips, the subtitles and the project. Only the list inside a tab scrolls. |
+| FR-UI2 | Timeline view with tracks, clips, playhead, zoom and scroll. | Built and seen: `src/ui/TimelineView.qml` draws one row per track, each clip as a block with its name and length, a playhead, drag to move, edge drag to trim, a zoom slider, horizontal scrolling and the export range. The offscreen render shows four tracks with their clips. Until this stage it drew nothing at all: its model was connected with `app: app`, which assigned the property to itself. |
 | FR-UI3 | Preview area with the current frame. | Compiled (`VideoOutput` fed by `QMediaPlayer`). |
 | FR-UI4 | Subtitle list editor with in-place text editing. | Designed. The current QML lists cues and can jump to one; it does not edit text. |
 | FR-UI5 | Every action reachable without a keyboard. | Designed |
