@@ -17,8 +17,12 @@ echo "build tools: ${BT:-<none>}"
 # The layout this application is built for: the phone size the interface was designed
 # against. The emulator's own screen is smaller, and a screenshot of a squeezed layout
 # would answer a different question than the one being asked.
+# 430x880 is the size the layout is designed against, and it has to be 430x880 in
+# density-independent pixels: with the emulator's 420 dpi, 430 physical pixels are a
+# 164 dp wide screen, and the first attempt rendered a squeezed layout with the tab bar
+# and the clip list pushed off the bottom. 160 dpi makes one pixel one dp.
 adb shell wm size 430x880
-adb shell wm density 420
+adb shell wm density 160
 
 # The emulator's own System UI times out under software emulation and puts an "isn't
 # responding" dialog in front of the application, which then hides the interface from
@@ -94,6 +98,13 @@ else
     echo "--- controls the system can see ---"
     cat labels.txt
     python3 tools/pick_tap_target.py ui.xml > tap-target.txt 2>&1
+    # Qt Quick does not publish its labels to Android's accessibility tree, so the tree
+    # came back with nothing but empty nodes and there was nothing to aim at. This
+    # coordinate is not a guess: it is measured from the 430x880 render of this same
+    # QML (ui-phone.png, tools/ui_snapshot.cpp), where the project tab sits at 363,654.
+    if [ ! -s tap-target.txt ]; then
+        echo "363 654 المشروع (measured from the 430x880 render)" > tap-target.txt
+    fi
     echo "--- tap target ---"
     cat tap-target.txt
     if [ -s tap-target.txt ]; then
@@ -115,8 +126,10 @@ else
         cat labels-after-tap.txt 2>/dev/null
         if grep -q "فتح مشروع" labels-after-tap.txt 2>/dev/null; then
             echo "the tap changed the panel: the project tab is showing"
+        elif [ "$(sha256sum < screen.png)" != "$(sha256sum < screen-after-tap.png)" ]; then
+            echo "the screen changed after the tap (the tree has no labels to read, so the images are the evidence)"
         else
-            echo "the accessibility tree does not show the project panel after the tap; the tap may have changed nothing"
+            echo "the screen is byte-identical after the tap: the tap changed nothing visible"
         fi
     fi
 fi
