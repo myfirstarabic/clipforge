@@ -48,7 +48,11 @@ LIBASS=0.17.2
 OPENH264=2.4.1
 FFMPEG=6.1.2
 
-WORK="$(pwd)/android-deps-build"
+# Per ABI: the sources are shared by the fetch below, but every build directory has
+# to be its own. Reusing one across ABIs makes meson and FFmpeg reconfigure a tree that
+# was configured for another architecture, which is how the x86_64 build failed twice
+# with errors that had nothing to do with the real problem.
+WORK="$(pwd)/android-deps-build-${ABI}"
 mkdir -p "$WORK" "$PREFIX"
 cd "$WORK"
 
