@@ -295,6 +295,10 @@ ApplicationWindow {
             // happened: the strip had no model and drew nothing at all.
             TimelineView {
                 Layout.fillWidth: true
+                // On a wide window the strip is what grows with the leftover space:
+                // a box layout spreads unused space over every item when none of them
+                // can grow, and that is what stretched the preview instead.
+                Layout.fillHeight: win.wide
                 Layout.preferredHeight: Math.max(150, Math.min(280, win.height * 0.28))
                 controller: app
             }
