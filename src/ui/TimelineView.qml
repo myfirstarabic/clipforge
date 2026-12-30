@@ -72,7 +72,7 @@ Item {
             Item {
                 id: canvas
                 width: flick.contentWidth
-                height: rows.height
+                height: Math.max(rows.height, 1)
 
                 // Click on empty space to move the playhead. It sits at the bottom
                 // of the stack so a clip block gets the press first.
@@ -96,6 +96,7 @@ Item {
                 Column {
                     id: labels
                     width: view.labelWidth
+                    height: (app ? app.tracks.length : 0) * view.rowHeight
                     Repeater {
                         model: app ? app.tracks : []
                         delegate: Item {
@@ -118,6 +119,7 @@ Item {
                     id: rows
                     x: view.labelWidth
                     width: view.contentWidth
+                    height: (app ? app.tracks.length : 0) * view.rowHeight
                     Repeater {
                         model: app ? app.tracks : []
                         delegate: Item {
