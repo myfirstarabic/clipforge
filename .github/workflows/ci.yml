@@ -425,7 +425,7 @@ jobs:
             fi
           done
           # The class name alone would still match a class with no methods in it.
-          for method in publish publishDocument copyPickedFile ; do
+          for method in publish publishDocument copyPickedFile requestStoragePermission hasStoragePermission ; do
             if ! unzip -p "$apk" classes.dex | strings | grep -qx "$method"; then
               echo "::error::MediaPublisher::$method is not in the dex"
               exit 1
@@ -468,6 +468,78 @@ jobs:
             --notes "Debug-signed arm64-v8a APK built by CI from commit ${GITHUB_SHA}. Media stack inside: FFmpeg 6.1.2 (LGPL, openh264), libass 0.17.2, freetype, fribidi, harfbuzz. Debug signature: Android will warn about an unknown developer." \
             || gh release upload "$TAG" "$APK" --clobber
           gh release view "$TAG" --json url -q .url
+
+  # -------------------------------------------------------------------------
+  # 3b. The interface, rendered offscreen and published as images.
+  #     The strip, the export panel and the buttons compile on every push and have
+  #     never been looked at. This job opens the real QML with a project in it,
+  #     renders it with the software scene graph and uploads the PNGs, so a person
+  #     can see what shipped instead of trusting that it compiles. The FFmpeg here
+  #     is the distribution's: nothing is distributed from this job, it exists to
+  #     draw the interface, and the shipped builds use the LGPL FFmpeg built in the
+  #     export job.
+  # -------------------------------------------------------------------------
+  ui-snapshots:
+    name: Linux - interface snapshots (offscreen)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Qt 6 for the host
+        run: |
+          python -m pip install --quiet aqtinstall
+          python -m aqt install-qt linux desktop $QT_DESKTOP_VERSION linux_gcc_64 \
+            -m qtmultimedia -O "$HOME/Qt"
+
+      - name: Media headers and the tools to make test clips
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            libavformat-dev libavcodec-dev libavutil-dev libswscale-dev \
+            libswresample-dev libass-dev ffmpeg fonts-dejavu-core fonts-noto-core
+
+      - name: Configure
+        run: |
+          cmake -S . -B build-ui -G Ninja \
+            -DCMAKE_PREFIX_PATH="$HOME/Qt/$QT_DESKTOP_VERSION/gcc_64" \
+            -DCLIPFORGE_BUILD_TESTS=OFF \
+            -DCLIPFORGE_BUILD_CLI=OFF \
+            -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build the application and the snapshot tool
+        run: cmake --build build-ui --parallel --target ui_snapshot
+
+      - name: Two test clips to put in the timeline
+        run: |
+          mkdir -p shots
+          ffmpeg -hide_banner -loglevel error -y -f lavfi \
+            -i testsrc2=size=640x360:rate=25:duration=4 -pix_fmt yuv420p shots/one.mp4
+          ffmpeg -hide_banner -loglevel error -y -f lavfi \
+            -i color=c=0x1b5e20:size=640x360:rate=25:duration=3 -pix_fmt yuv420p shots/two.mp4
+
+      - name: Render the interface
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QT_QUICK_BACKEND: software
+        run: |
+          tool=$(find build-ui -name ui_snapshot -type f | head -1)
+          if [ -z "$tool" ]; then echo "::error::ui_snapshot was not built"; exit 1; fi
+          "$tool" "$PWD/shots" "$PWD/shots/one.mp4" "$PWD/shots/two.mp4"
+          ls -l shots
+
+      - name: Every image has to exist and be a real picture
+        run: python tools/check_snapshots.py shots
+
+      - name: Upload the images
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-snapshots
+          path: shots/*.png
+          if-no-files-found: error
 
   # -------------------------------------------------------------------------
   # 4. A real export, checked by something that is not our own code: ffmpeg

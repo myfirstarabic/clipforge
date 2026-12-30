@@ -1,8 +1,11 @@
 package com.clipforge.studio;
 
+import android.Manifest;
+import android.app.Activity;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Build;
@@ -28,8 +31,45 @@ import java.io.OutputStream;
  */
 public final class MediaPublisher {
     private static final String FOLDER = "ClipForge";
+    private static final int STORAGE_REQUEST = 0x4348;
 
     private MediaPublisher() {
+    }
+
+    /**
+     * Asks for the storage permission the pre-Android-10 copy needs.
+     *
+     * <p>Writing into the public Movies folder below Android 10 is a dangerous
+     * permission, granted at run time, not by the manifest alone. From Android 10 the
+     * MediaStore insert needs nothing, so there is nothing to ask for. This must run on
+     * the interface thread, which is why it is called when an export starts and not
+     * from the export thread that does the copying.
+     */
+    public static void requestStoragePermission(Context context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            return;
+        }
+        if (context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                == PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        if (context instanceof Activity) {
+            ((Activity) context).requestPermissions(
+                    new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, STORAGE_REQUEST);
+        }
+    }
+
+    /**
+     * Whether the pre-Android-10 copy path may write into the public folder. True from
+     * Android 10 on, where MediaStore does the work without a permission, so a caller
+     * can treat "false" as the one thing worth telling the user about.
+     */
+    public static boolean hasStoragePermission(Context context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            return true;
+        }
+        return context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                == PackageManager.PERMISSION_GRANTED;
     }
 
     /**

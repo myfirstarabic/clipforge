@@ -35,6 +35,35 @@ inline QString appScratchPath(const QString& fileName) {
 #endif
 }
 
+// Asks for the storage permission the pre-Android-10 copy path needs. Must be
+// called on the interface thread: Android refuses a permission request from any
+// other one.
+inline void requestStoragePermission() {
+#ifdef Q_OS_ANDROID
+    const QJniObject context(QNativeInterface::QAndroidApplication::context());
+    if (!context.isValid()) return;
+    QJniObject::callStaticMethod<void>("com/clipforge/studio/MediaPublisher",
+                                       "requestStoragePermission",
+                                       "(Landroid/content/Context;)V", context.object());
+#endif
+}
+
+// True when the file can be copied where the phone can see it. On Android 6 to 9
+// that is the storage permission; from Android 10 it is always true. Off Android
+// there is nothing to copy, so it is true as well.
+inline bool canPublishFiles() {
+#ifdef Q_OS_ANDROID
+    const QJniObject context(QNativeInterface::QAndroidApplication::context());
+    if (!context.isValid()) return false;
+    return QJniObject::callStaticMethod<jboolean>("com/clipforge/studio/MediaPublisher",
+                                                  "hasStoragePermission",
+                                                  "(Landroid/content/Context;)Z",
+                                                  context.object());
+#else
+    return true;
+#endif
+}
+
 // Copies a finished export into shared storage. Returns the location to tell the
 // user about, or an empty string when the copy failed - which is not the same as
 // the export failing, so the caller must say which one happened.

@@ -171,6 +171,19 @@ if(CLIPFORGE_BUILD_APP)
     if(TARGET clipforge_media)
       target_link_libraries(ClipForge PRIVATE clipforge_media)
       target_compile_definitions(ClipForge PRIVATE CLIPFORGE_WITH_EXPORT=1)
+
+      # Renders the interface offscreen and writes PNGs, so the layout can be looked
+      # at where there is no screen. Desktop only: it needs a Qt that can run.
+      if(NOT ANDROID)
+        add_executable(ui_snapshot tools/ui_snapshot.cpp)
+        target_include_directories(ui_snapshot PRIVATE src/ui)
+        target_link_libraries(ui_snapshot PRIVATE
+          Qt6::Quick Qt6::QuickControls2 Qt6::Multimedia clipforge_engine clipforge_media)
+        target_compile_options(ui_snapshot PRIVATE
+          $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+        target_compile_definitions(ui_snapshot PRIVATE
+          CLIPFORGE_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/src/ui")
+      endif()
       if(ANDROID AND CLIPFORGE_ANDROID_DEPS)
         # FFmpeg is a shared library on Android; it has to travel inside the APK.
         set_target_properties(ClipForge PROPERTIES QT_ANDROID_EXTRA_LIBS

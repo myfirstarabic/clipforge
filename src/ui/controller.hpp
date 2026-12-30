@@ -283,6 +283,13 @@ public:
         // On Android this is what stops the export dying when the user switches
         // apps or turns the screen off; elsewhere it does nothing.
         cf::beginExportForeground();
+#ifdef Q_OS_ANDROID
+        // Below Android 10 the finished file is copied into the public Movies folder,
+        // which needs a permission granted at run time. Asked here, on the interface
+        // thread, while the user is looking at the screen; the export thread only does
+        // the copy and reports it if the answer was no.
+        cf::requestStoragePermission();
+#endif
         exportThread_ = std::thread([this, settings, path, displayName]() {
             const cf::TimelineExportResult result = cf::exportTimeline(
                 settings,
@@ -317,9 +324,16 @@ public:
                 // the finished file is copied out before the user is told it worked. A
                 // failed copy is reported as itself, not as a failed export.
                 const QString where = cf::publishExport(path, displayName);
-                message += where.isEmpty()
-                               ? QString("\nتعذّر نسخ الملف إلى مجلد الأفلام (Movies/ClipForge)")
-                               : QString("\nالملف في: %1").arg(where);
+                if (!where.isEmpty()) {
+                    message += QString("\nالملف في: %1").arg(where);
+                } else if (!cf::canPublishFiles()) {
+                    // Refused, not broken: saying which one it is turns a dead end into
+                    // something the user can fix in two taps.
+                    message += QString("\nلم يُمنح إذن التخزين، فالملف فضل جوه التطبيق. "
+                                       "اقبل الإذن من إعدادات التطبيق وأعد التصدير.");
+                } else {
+                    message += QString("\nتعذّر نسخ الملف إلى مجلد الأفلام (Movies/ClipForge)");
+                }
 #endif
                 setExportMessage(message);
             } else if (result.status == cf::TimelineExportStatus::Cancelled)
@@ -486,9 +500,7 @@ public:
             return fail(QString::fromStdString(err));
 #ifdef Q_OS_ANDROID
         const QString where = cf::publishDocument(path, displayName, "application/x-subrip");
-        return done(where.isEmpty()
-                        ? QString("تم التصدير، لكن تعذّر نسخه إلى Documents/ClipForge")
-                        : QString("تم التصدير\nالملف في: %1").arg(where));
+        return done(copyReport(where, "تم التصدير"));
 #else
         done("تم التصدير");
 #endif
@@ -521,6 +533,18 @@ public:
         return QString::fromStdString(project_.subtitles.textAtTime(qint64(ms)));
     }
 
+#ifdef Q_OS_ANDROID
+    // One wording for "it worked and here it is" versus the two ways it can be less
+    // than that, so the three Android save paths cannot drift apart.
+    QString copyReport(const QString& where, const QString& what) {
+        if (!where.isEmpty()) return QString("%1\nالملف في: %2").arg(what, where);
+        if (!cf::canPublishFiles())
+            return QString("%1، لكن لم يُمنح إذن التخزين فالملف فضل جوه التطبيق. "
+                           "اقبل الإذن من إعدادات التطبيق وحاول تاني.").arg(what);
+        return QString("%1، لكن تعذّر نسخه إلى Documents/ClipForge").arg(what);
+    }
+#endif
+
     // ---- project ----------------------------------------------------------
     Q_INVOKABLE void saveProject(const QUrl& url) {
         // Same reason as the export: on Android the dialog gives a content:// URI, so
@@ -542,9 +566,7 @@ public:
             return fail(QString::fromStdString(err));
 #ifdef Q_OS_ANDROID
         const QString where = cf::publishDocument(path, displayName, "application/octet-stream");
-        return done(where.isEmpty()
-                        ? QString("تم الحفظ، لكن تعذّر نسخه إلى Documents/ClipForge")
-                        : QString("تم الحفظ\nالملف في: %1").arg(where));
+        return done(copyReport(where, "تم الحفظ"));
 #else
         done("تم الحفظ");
 #endif
