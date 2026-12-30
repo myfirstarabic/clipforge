@@ -250,14 +250,14 @@ ApplicationWindow {
         ColumnLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.preferredHeight: win.wide ? win.height : win.height * 0.62
+            Layout.preferredHeight: win.wide ? win.height : win.height * 0.52
             spacing: 6
 
             VideoOutput {
                 id: screen
                 Layout.fillWidth: true
                 Layout.fillHeight: win.wide
-                Layout.preferredHeight: win.wide ? 0 : Math.max(120, win.height * 0.22)
+                Layout.preferredHeight: win.wide ? 0 : Math.max(96, win.height * 0.17)
                 Layout.minimumHeight: 110
                 Label {
                     anchors { bottom: parent.bottom; horizontalCenter: parent.horizontalCenter }
@@ -291,11 +291,15 @@ ApplicationWindow {
                 app: app
             }
 
-            // Cut tools sit directly under the strip they act on.
-            Flow {
+            // Cut tools sit directly under the strip they act on: one row, scrolled
+            // sideways, so they never push the rest of the window off the screen.
+            ScrollView {
                 Layout.fillWidth: true
-                spacing: 4
-                Button { text: "فيديو +"; onClicked: video.open() }
+                Layout.preferredHeight: 46
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                Row {
+                    spacing: 4
+                    Button { text: "فيديو +"; onClicked: video.open() }
                 Button {
                     text: player.playing ? "إيقاف" : "تشغيل"
                     enabled: win.clip !== null
@@ -332,8 +336,9 @@ ApplicationWindow {
                     enabled: win.clip !== null
                     onClicked: app.moveClip(win.clip.id, app.snapTime(app.playhead))
                 }
-                Button { text: "تراجع"; enabled: app.canUndo; onClicked: app.undo() }
-                Button { text: "إعادة"; enabled: app.canRedo; onClicked: app.redo() }
+                    Button { text: "تراجع"; enabled: app.canUndo; onClicked: app.undo() }
+                    Button { text: "إعادة"; enabled: app.canRedo; onClicked: app.redo() }
+                }
             }
         }
 
@@ -341,7 +346,7 @@ ApplicationWindow {
         ColumnLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.preferredHeight: win.wide ? win.height : win.height * 0.38
+            Layout.preferredHeight: win.wide ? win.height : win.height * 0.48
             spacing: 6
 
             RowLayout {

@@ -125,6 +125,24 @@ int main(int argc, char** argv) {
     const QString srt = writeSubtitles(outDir);
     if (!srt.isEmpty()) controller.importSubtitles(QUrl::fromLocalFile(srt));
 
+    // What the engine holds, in the log: an empty strip in the image is then either
+    // an engine with nothing in it or a strip that is not drawing what it has.
+    qInfo().noquote() << "engine: duration" << controller.duration() << "ms,"
+                      << controller.tracks().size() << "tracks,"
+                      << controller.clips().size() << "clips,"
+                      << controller.subtitles().size() << "cues";
+    for (const QVariant& t : controller.tracks()) {
+        const QVariantMap map = t.toMap();
+        qInfo().noquote() << "  track" << map.value("id").toInt() << map.value("kind").toString()
+                          << map.value("name").toString();
+    }
+    for (const QVariant& c : controller.clips()) {
+        const QVariantMap map = c.toMap();
+        qInfo().noquote() << "  clip" << map.value("id").toInt() << "on track"
+                          << map.value("track").toInt() << map.value("name").toString()
+                          << map.value("dur").toLongLong() << "ms";
+    }
+
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("app", &controller);
     // Loaded from the source tree rather than through the module name: the module's
