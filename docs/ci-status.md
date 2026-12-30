@@ -177,7 +177,17 @@ they load `Main.qml` from its source path and only fall back to `loadFromModule`
 Fixed in `CMakeLists.txt` with `RESOURCE_PREFIX /qt/qml`, which is also the path
 `controller.hpp` already reads the fonts from (`:/qt/qml/ClipForge/assets/fonts`), and
 the message handler now writes to logcat on Android so the next device failure can be
-read without a screenshot. Not yet verified in a run.
+read without a screenshot.
+
+Run 52700119627 (attempt 2, commit `cf45b1e`) is the verification: the emulator boots,
+the APK installs, `Displayed ... QtActivity: +12s83ms`, pid 2843 stays alive, the
+screenshot at the designed 430x880 shows the interface itself - the title, "مشروع فاضي",
+"اختر مقطعًا من القائمة لتعاينه", the time ruler at 0.00s, "+V", "تصدير" and "إعدادات" -
+and `logcat.txt` contains no `QQmlApplicationEngine failed` and no `contains no type`,
+which it did before the fix. The screen also carries a "System UI isn't responding"
+dialog and torn bands from the software-rendered GPU; both belong to the emulator, not
+to this application, and neither hides the interface. The interface is therefore seen
+on a screen, not merely built.
 
 The "Settings isn't responding" dialog in the screenshot belongs to the emulator's own
 Settings app, not to this application: software emulation is slow enough that system
