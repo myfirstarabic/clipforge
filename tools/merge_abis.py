@@ -29,11 +29,12 @@ def merge(base, extras, out):
         with zipfile.ZipFile(out, "w") as result:
             for info in base_zip.infolist():
                 data = base_zip.read(info.filename)
-                # Everything that came from the base keeps its own compression, except
-                # the native libraries, which Android has to be able to map.
-                compress = zipfile.ZIP_STORED if info.filename.startswith("lib/") else info.compress_type
+                # Compression is kept exactly as it was in the source APK. The manifest
+                # declares extractNativeLibs="true", so Android unpacks the libraries at
+                # install time and storing them uncompressed only makes the download
+                # three times bigger.
                 result.writestr(zipfile.ZipInfo(info.filename, date_time=info.date_time),
-                                data, compress_type=compress)
+                                data, compress_type=info.compress_type)
 
             added = {}
             for extra in extras:
@@ -46,8 +47,10 @@ def merge(base, extras, out):
                         if name in base_entries:
                             # The base already has this ABI; identical input, so skip.
                             continue
+                        source_info = extra_zip.getinfo(name)
                         result.writestr(zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0)),
-                                        extra_zip.read(name), compress_type=zipfile.ZIP_STORED)
+                                        extra_zip.read(name),
+                                        compress_type=source_info.compress_type)
                     for abi in abis:
                         added[abi] = sum(1 for n in names if n.split("/")[1] == abi)
     return added

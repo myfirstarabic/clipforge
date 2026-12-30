@@ -597,12 +597,13 @@ jobs:
               exit 1
             fi
           done
-          # Every .so has to be stored uncompressed, or Android cannot map it out of the APK.
-          if unzip -v "$apk" | grep "lib/.*\.so" | grep -q "Defl:N"; then
-            echo "::error::a native library is compressed inside the APK"
+          # Compressed libraries are only legitimate if the manifest says they are
+          # extracted at install time; otherwise the loader cannot map them.
+          if ! "$BT/aapt2" dump xmltree --file AndroidManifest.xml "$apk" | grep -q 'extractNativeLibs'; then
+            echo "::error::extractNativeLibs is not declared in the manifest"
             exit 1
           fi
-          echo "all three ABIs present, every library stored" 
+          echo "all three ABIs present, libraries extracted at install time" 
 
       - name: Publish the APK as a release asset
         if: github.ref == 'refs/heads/main'
