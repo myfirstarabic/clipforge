@@ -184,10 +184,21 @@ the APK installs, `Displayed ... QtActivity: +12s83ms`, pid 2843 stays alive, th
 screenshot at the designed 430x880 shows the interface itself - the title, "مشروع فاضي",
 "اختر مقطعًا من القائمة لتعاينه", the time ruler at 0.00s, "+V", "تصدير" and "إعدادات" -
 and `logcat.txt` contains no `QQmlApplicationEngine failed` and no `contains no type`,
-which it did before the fix. The screen also carries a "System UI isn't responding"
-dialog and torn bands from the software-rendered GPU; both belong to the emulator, not
-to this application, and neither hides the interface. The interface is therefore seen
-on a screen, not merely built.
+which it did before the fix. The interface is therefore seen on a screen, not merely
+built.
+
+Run 52710454491 renders it at the size the layout was designed for - one pixel one
+density-independent pixel, `wm size 430x880` with `wm density 160`; the first attempt
+used the emulator's own 420 dpi, where 430 physical pixels are a 164 dp wide screen and
+the tab bar and clip list were pushed off the bottom. That screenshot shows the top bar
+with فتح and حفظ, the empty preview, the ruler, تكبير, the cut-tool row, the track row
+with +V/+A/+S/قفل, the المقاطع/الترجمة/المشروع tabs, the empty-strip line and the
+تصدير/إعدادات bottom bar - the same layout `ui-phone.png` renders offscreen.
+
+Two things in these screenshots belong to the emulator and not to the application: a
+"System UI isn't responding" dialog, and diagonal bands where the top and bottom bars
+should be rectangles. The offscreen render of the same QML has clean rectangular bars,
+so the bands come from the software-rendered GPU.
 
 The "Settings isn't responding" dialog in the screenshot belongs to the emulator's own
 Settings app, not to this application: software emulation is slow enough that system
