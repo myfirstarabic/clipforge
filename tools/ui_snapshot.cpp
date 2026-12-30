@@ -173,7 +173,10 @@ int main(int argc, char** argv) {
     bool ok = true;
     for (const auto& shot : shots) {
         window->resize(shot.first);
-        pump(700);
+        // Long enough for the resize to reach the window and the QML bindings that
+        // depend on its height to re-run: at 700 ms the desktop image was laid out for
+        // the previous size and the preview was a third of the screen too tall.
+        pump(1500);
         ok = save(window, outDir + "/" + shot.second) && ok;
     }
     return ok ? 0 : 1;
