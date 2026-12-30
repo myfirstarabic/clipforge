@@ -803,6 +803,16 @@ jobs:
       - name: Build the application and the snapshot tool
         run: cmake --build build-ui --parallel --target ui_snapshot
 
+      # The engine stops at the first QML error, which is how a single wrong property
+      # name kept the whole interface from loading on every platform for a whole day.
+      # qmllint reports all of them at once, and this step fails the build on any.
+      - name: Lint the QML before rendering it
+        run: |
+          lint="$HOME/Qt/$QT_DESKTOP_VERSION/gcc_64/bin/qmllint"
+          if [ ! -x "$lint" ]; then echo "::error::qmllint is missing from the Qt install"; exit 1; fi
+          "$lint" -I "$HOME/Qt/$QT_DESKTOP_VERSION/gcc_64/qml" \
+            src/ui/Main.qml src/ui/TimelineView.qml
+
       - name: Two test clips to put in the timeline
         run: |
           mkdir -p shots

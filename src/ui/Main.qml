@@ -354,7 +354,6 @@ ApplicationWindow {
                         wrapMode: Text.Wrap
                         width: ListView.view.width - 24
                         horizontalAlignment: modelData.rtl ? Text.AlignRight : Text.AlignLeft
-                        layoutDirection: modelData.rtl ? Qt.RightToLeft : Qt.LeftToRight
                     }
                 }
             }
