@@ -37,6 +37,13 @@ Item {
         radius: 4
     }
 
+    Label {
+        anchors.centerIn: parent
+        visible: !app || !app.tracks || app.tracks.length === 0
+        text: "لا مسارات بعد"
+        opacity: 0.5
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: 4
@@ -63,6 +70,7 @@ Item {
             id: flick
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.minimumHeight: 80
             contentWidth: view.labelWidth + view.contentWidth + 24
             contentHeight: rows.height
             clip: true
