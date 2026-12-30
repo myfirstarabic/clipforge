@@ -157,9 +157,17 @@ if(CLIPFORGE_BUILD_APP)
   if(Qt6_FOUND)
     qt_standard_project_setup()
     qt_add_executable(ClipForge src/ui/main.cpp src/ui/controller.hpp)
+    # RESOURCE_PREFIX /qt/qml is not decoration. Without it the module lands at
+    # :/ClipForge/qmldir, which is not on the engine's import path, and
+    # loadFromModule("ClipForge", "Main") answers "Module 'ClipForge' contains no
+    # type named 'Main'" on every platform - the APK's own qmldir said
+    # "prefer :/ClipForge/". controller.hpp already reads the fonts from
+    # :/qt/qml/ClipForge/assets/fonts, so this is also the path the rest of the code
+    # was written against.
     qt_add_qml_module(ClipForge
       URI ClipForge
       VERSION 1.0
+      RESOURCE_PREFIX /qt/qml
       QML_FILES
         src/ui/Main.qml
         src/ui/TimelineView.qml

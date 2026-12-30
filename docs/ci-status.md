@@ -29,7 +29,7 @@ nothing to do with the ABI.
 | `Windows - Qt application (MSVC 2022)` | **pass** | Qt 6.8.3 through `aqtinstall`, MSVC builds the app, the engine tests pass on a second compiler, `clipforge_export.exe` exports and verifies a real MP4, the same three-clip timeline test runs on MSVC, and a staged folder runs that export with nothing but Windows on `PATH` |
 | `Android - APK (arm64-v8a)` | **pass** | The media stack is cross-compiled for arm64, the APK is built, the media symbols and FFmpeg libraries are found inside it, its libavcodec is checked for the MediaCodec encoder, the packaged manifest is read out of the APK to prove the export's foreground service, its `dataSync` type, its permissions and `WRITE_EXTERNAL_STORAGE` are really there, that both java classes (`ExportService` and `MediaPublisher`) compiled into `classes.dex` with `publish`, `publishDocument` and `copyPickedFile` in it, and the APK is signed, verified and published as a release asset. The same job also builds armeabi-v7a and x86_64, merges the three into one universal APK, and checks every ABI is inside it with its libraries |
 | `Linux - interface snapshots (offscreen)` | **pass** | The application is built, `qmllint` runs over the QML, and the interface is loaded offscreen with a project in it and rendered at three sizes; the PNGs are checked for being real pictures and uploaded. This is the job that found the QML error that had kept the window from ever loading, and the shadowed property that kept the strip empty |
-| `Android - run the APK in an emulator (x86_64)` | **manual** | Builds, signs and installs the x86_64 APK, but a hosted runner has no hardware accelerator, so the action starts the emulator with `-accel off` and the emulator refuses to run at all: `Software CPU emulation (-accel off) is not supported. A hardware CPU accelerator is required (or set ANDROID_I_WANT_MY_TCG=yes to force TCG software emulation)`. It exits before it listens, the job then waits out its boot timeout against a port nothing opened, and reports `Timeout waiting for emulator to boot` / `could not connect to TCP port 5554`. The job now sets `ANDROID_I_WANT_MY_TCG=yes` and allows 2400 seconds, the documented way to run without a hardware accelerator. It runs only on `workflow_dispatch` now, so it is not a permanently red job that proves nothing. Until it boots somewhere with KVM, no Android binary from this repository has been executed |
+| `Android - run the APK in an emulator (x86_64)` | **manual, green** | Boots an API 30 x86_64 emulator under software emulation (`ANDROID_I_WANT_MY_TCG=yes`; without it the emulator refuses to start at all), installs the APK, starts the launcher activity, and keeps `logcat.txt`, `pid.txt`, `screen.png` and `windows.txt`. Run 52697721537: "Emulator booted" after about six minutes, the activity reached `Displayed com.clipforge.studio/...QtActivity: +11s83ms`, pid 2569 stayed alive, and the screenshot is the application's own window. What it showed is recorded below |
 
 ### The proof lines
 
@@ -157,6 +157,31 @@ The APK that job publishes:
 - Signed with a generated debug key (alias `androiddebugkey`), verified by
   `apksigner verify` in the job. It installs; it cannot be updated by a build
   signed with another key, and Android will show an unknown-developer warning.
+
+## What the emulator found
+
+The application starts on Android. The window is created, the process stays alive, and
+Android's own `Displayed` event fires - and the screen shows the failure screen this
+repository added for exactly this case:
+
+    تعذّر تشغيل الواجهة
+    QQmlApplicationEngine failed to load component <Unknown File>:
+    Module 'ClipForge' contains no type named 'Main'
+
+So the fallback works and the interface does not: `loadFromModule("ClipForge", "Main")`
+cannot find the module. The APK's own `qmldir` says `prefer :/ClipForge/`, while the
+engine's default import path contains `qrc:/qt/qml` - the module was never where the
+engine looks for it, on any platform. The desktop snapshots never caught this because
+they load `Main.qml` from its source path and only fall back to `loadFromModule`.
+
+Fixed in `CMakeLists.txt` with `RESOURCE_PREFIX /qt/qml`, which is also the path
+`controller.hpp` already reads the fonts from (`:/qt/qml/ClipForge/assets/fonts`), and
+the message handler now writes to logcat on Android so the next device failure can be
+read without a screenshot. Not yet verified in a run.
+
+The "Settings isn't responding" dialog in the screenshot belongs to the emulator's own
+Settings app, not to this application: software emulation is slow enough that system
+apps time out.
 
 ## What the interface and the emulator jobs add
 

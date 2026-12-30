@@ -6,6 +6,10 @@
 #include <QDebug>
 #include "controller.hpp"
 
+#ifdef Q_OS_ANDROID
+#include <android/log.h>
+#endif
+
 namespace {
 
 // Everything Qt says while the interface loads. If the window never appears, this
@@ -17,6 +21,12 @@ void collect(QtMsgType type, const QMessageLogContext& context, const QString& m
     if (type == QtWarningMsg || type == QtCriticalMsg || type == QtFatalMsg)
         startupMessages << message;
     fprintf(stderr, "%s\n", qPrintable(message));
+#ifdef Q_OS_ANDROID
+    // stderr goes nowhere on a phone. Without this, the one account of why the
+    // window is missing exists only as a line on the failure screen, and a
+    // screenshot is the only way to read it.
+    __android_log_print(ANDROID_LOG_WARN, "ClipForge", "%s", qPrintable(message));
+#endif
 }
 
 // The screen the application shows when it cannot show itself: the same window, with
