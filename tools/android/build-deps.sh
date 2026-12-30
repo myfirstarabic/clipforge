@@ -14,19 +14,27 @@
 # libraries keep the NEON paths that a phone needs for decode speed. The .so
 # files are packaged into the APK by CMake (QT_ANDROID_EXTRA_LIBS).
 #
-# Usage: build-deps.sh <install-prefix> [api-level]
+# Usage: build-deps.sh <install-prefix> [api-level] [abi]
+#   abi: arm64-v8a (default), x86_64 or armeabi-v7a. x86_64 exists so the app can
+#   be run in an emulator in CI, which is the only way to see a crash without a
+#   phone in hand.
 # Requires ANDROID_NDK_ROOT, curl, make, autoconf-free release tarballs.
 set -euo pipefail
 
 PREFIX="${1:?install prefix required}"
 API="${2:-26}"
-ABI=arm64-v8a
+ABI="${3:-arm64-v8a}"
+case "$ABI" in
+  arm64-v8a)   TARGET=aarch64-linux-android;  FF_ARCH=aarch64; CPU_FAMILY=aarch64 ;;
+  x86_64)      TARGET=x86_64-linux-android;   FF_ARCH=x86_64;  CPU_FAMILY=x86_64 ;;
+  armeabi-v7a) TARGET=armv7a-linux-androideabi; FF_ARCH=arm;   CPU_FAMILY=arm ;;
+  *) echo "unknown ABI: $ABI" >&2; exit 2 ;;
+esac
 : "${ANDROID_NDK_ROOT:?ANDROID_NDK_ROOT is not set}"
 
 NDK="$ANDROID_NDK_ROOT"
 HOST_TAG=linux-x86_64
 TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/$HOST_TAG"
-TARGET=aarch64-linux-android
 CC="$TOOLCHAIN/bin/${TARGET}${API}-clang"
 CXX="$TOOLCHAIN/bin/${TARGET}${API}-clang++"
 AR="$TOOLCHAIN/bin/llvm-ar"
@@ -78,8 +86,8 @@ pkgconfig = 'pkg-config'
 
 [host_machine]
 system = 'android'
-cpu_family = 'aarch64'
-cpu = 'aarch64'
+cpu_family = '$CPU_FAMILY'
+cpu = '$CPU_FAMILY'
 endian = 'little'
 CROSS
 ( cd "harfbuzz-${HARFBUZZ}" && PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig" \
@@ -104,8 +112,8 @@ strip = '$TOOLCHAIN/bin/llvm-strip'
 
 [host_machine]
 system = 'android'
-cpu_family = 'aarch64'
-cpu = 'aarch64'
+cpu_family = '$CPU_FAMILY'
+cpu = '$CPU_FAMILY'
 endian = 'little'
 CROSS
 ( cd "openh264-${OPENH264}" && meson setup build-android --cross-file ../android.cross \
@@ -134,7 +142,7 @@ fetch "https://github.com/libass/libass/releases/download/${LIBASS}/libass-${LIB
 echo "== ffmpeg $FFMPEG"
 fetch "https://ffmpeg.org/releases/ffmpeg-${FFMPEG}.tar.xz" "ffmpeg-${FFMPEG}"
 ( cd "ffmpeg-${FFMPEG}" && PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig" ./configure \
-    --prefix="$PREFIX" --target-os=android --arch=aarch64 --enable-cross-compile \
+    --prefix="$PREFIX" --target-os=android --arch=$FF_ARCH --enable-cross-compile \
     --cc="$CC" --cxx="$CXX" --ar="$AR" --ranlib="$RANLIB" \
     --strip="$TOOLCHAIN/bin/llvm-strip" --sysroot="$SYSROOT" \
     --disable-gpl --disable-nonfree --disable-doc --disable-programs \
@@ -150,6 +158,7 @@ fetch "https://ffmpeg.org/releases/ffmpeg-${FFMPEG}.tar.xz" "ffmpeg-${FFMPEG}"
     --enable-protocol=file \
     --extra-libs="-lc++_static -lc++abi" \
     --enable-shared --disable-static --enable-pic \
+    $( [ "$ABI" = x86_64 ] && ! command -v nasm >/dev/null && echo --disable-x86asm ) \
     || { echo "--- ffmpeg configure failed, last 80 lines of ffbuild/config.log:"; \
          tail -80 ffbuild/config.log; exit 1; }
     make -j"$(nproc)" && make install )

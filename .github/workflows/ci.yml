@@ -470,6 +470,141 @@ jobs:
           gh release view "$TAG" --json url -q .url
 
   # -------------------------------------------------------------------------
+  # 3a. The APK, run in an emulator.
+  #     Mahmoud installed the arm64 APK and it closed immediately. Nothing in this
+  #     repository had ever executed an Android binary, so there was no evidence of
+  #     any kind. This builds the same application for x86_64 - which an emulator can
+  #     actually run on a hosted runner - installs it, starts it and keeps the log.
+  #     A crash here is a stack trace instead of a guess; a clean start means the
+  #     fault is specific to the phone (its ABI, its Android version or its page
+  #     size) and not in the application.
+  # -------------------------------------------------------------------------
+  android-emulator:
+    name: Android - run the APK in an emulator (x86_64)
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      ANDROID_HOME: /usr/local/lib/android/sdk
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install host Qt and Android Qt with aqtinstall
+        run: |
+          python -m pip install --upgrade pip aqtinstall
+          python -m aqt install-qt linux desktop $QT_ANDROID_VERSION linux_gcc_64 \
+            --outputdir "$HOME/Qt"
+          python -m aqt install-qt linux android $QT_ANDROID_VERSION $QT_ANDROID_ARCH \
+            -m qtmultimedia --outputdir "$HOME/Qt"
+
+      - name: Install Android SDK platform, build tools and NDK
+        run: |
+          SDKMANAGER="$(ls -d "$ANDROID_SDK_ROOT"/cmdline-tools/*/bin/sdkmanager | head -1)"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" --install \
+            "platform-tools" "platforms;android-34" "build-tools;34.0.0" \
+            "ndk;$ANDROID_NDK_VERSION"
+          find "$ANDROID_SDK_ROOT/platforms" -mindepth 1 -maxdepth 1 -type d \
+            ! -name 'android-34' -exec rm -rf {} +
+
+      - name: Install host tools for the dependency build
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config curl xz-utils
+
+      - name: Cache the x86_64 media dependencies
+        id: x86-deps-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/android-deps-x86_64
+          key: android-deps-x86_64-api26-v1-${{ runner.os }}
+
+      - name: Cross-compile the media stack for x86_64
+        if: steps.x86-deps-cache.outputs.cache-hit != 'true'
+        env:
+          ANDROID_NDK_ROOT: ${{ env.ANDROID_SDK_ROOT }}/ndk/${{ env.ANDROID_NDK_VERSION }}
+        run: bash tools/android/build-deps.sh "$GITHUB_WORKSPACE/android-deps-x86_64" 26 x86_64
+
+      - name: Configure for x86_64
+        run: |
+          cmake -S . -B build-x86 -G Ninja \
+            -DCLIPFORGE_ANDROID_DEPS="$GITHUB_WORKSPACE/android-deps-x86_64" \
+            -DCMAKE_TOOLCHAIN_FILE="$HOME/Qt/$QT_ANDROID_VERSION/$QT_ANDROID_ARCH/lib/cmake/Qt6/qt.toolchain.cmake" \
+            -DQT_HOST_PATH="$HOME/Qt/$QT_ANDROID_VERSION/gcc_64" \
+            -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
+            -DANDROID_PLATFORM=android-34 \
+            -DANDROID_ABI=x86_64 \
+            -DQT_ANDROID_ABIS=x86_64 \
+            -DANDROID_NDK_ROOT="$ANDROID_SDK_ROOT/ndk/$ANDROID_NDK_VERSION" \
+            -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build the APK
+        run: cmake --build build-x86 --parallel
+
+      - name: Sign it so the emulator will install it
+        run: |
+          BT="$ANDROID_SDK_ROOT/build-tools/34.0.0"
+          keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
+            -alias androiddebugkey -dname "CN=Android Debug,O=Android,C=US" \
+            -keyalg RSA -keysize 2048 -validity 10000
+          apk=$(find build-x86 -name '*.apk' | head -1)
+          echo "unsigned: $apk"
+          "$BT/zipalign" -f -p 4 "$apk" aligned.apk
+          "$BT/apksigner" sign --ks debug.keystore --ks-pass pass:android --key-pass pass:android \
+            --out ClipForge-x86_64-debug.apk aligned.apk
+          "$BT/apksigner" verify --print-certs ClipForge-x86_64-debug.apk
+          ls -l ClipForge-x86_64-debug.apk
+
+      - name: Start it in an emulator and keep the log
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: default
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: |
+            set +e
+            adb install -r ClipForge-x86_64-debug.apk
+            adb logcat -c
+            adb shell am start -n com.clipforge.studio/org.qtproject.qt.android.bindings.QtActivity
+            sleep 25
+            adb logcat -d > logcat.txt
+            adb shell pidof com.clipforge.studio > pid.txt
+            echo "pid: $(cat pid.txt)"
+            echo "--- what the app said ---"
+            grep -E "clipforge|ClipForge|Qt|FATAL|AndroidRuntime|linker|libc  |DEBUG" logcat.txt | tail -150
+            echo "--- crash check ---"
+            if grep -q "FATAL EXCEPTION" logcat.txt; then
+              echo "::error::the application crashed; the stack trace is in the job log and the logcat artifact"
+              exit 1
+            fi
+            if [ ! -s pid.txt ]; then
+              echo "::error::the application is not running after 25 seconds"
+              exit 1
+            fi
+            echo "the application started and stayed up"
+
+      - name: Upload the log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-emulator-logcat
+          path: |
+            logcat.txt
+            pid.txt
+          if-no-files-found: warn
+
+  # -------------------------------------------------------------------------
   # 3b. The interface, rendered offscreen and published as images.
   #     The strip, the export panel and the buttons compile on every push and have
   #     never been looked at. This job opens the real QML with a project in it,
