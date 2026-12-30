@@ -217,6 +217,12 @@ if(CLIPFORGE_BUILD_APP)
       file(READ "${_qt_template}" _manifest)
       file(READ "${CMAKE_CURRENT_SOURCE_DIR}/android/foreground-permissions.xml" _perms)
       file(READ "${CMAKE_CURRENT_SOURCE_DIR}/android/application-attributes.xml" _attrs)
+      # androiddeployqt rewrites the package name in the template it copies, and then
+      # copies this package directory over it - so a manifest from here would carry the
+      # template's org.qtproject.example and the app would install under that name.
+      # The rewrite happens here instead, and the configure fails if it did not.
+      string(REPLACE "package=\"org.qtproject.example\"" "package=\"com.clipforge.studio\""
+             _manifest "${_manifest}")
       file(READ "${CMAKE_CURRENT_SOURCE_DIR}/android/foreground-service.xml" _service)
       string(FIND "${_manifest}" "<application" _has_app)
       string(FIND "${_manifest}" "</application>" _has_app_end)
@@ -237,6 +243,9 @@ if(CLIPFORGE_BUILD_APP)
       endif()
       if(NOT _written MATCHES "@mipmap/ic_launcher")
         message(FATAL_ERROR "the launcher icon is not referenced by the generated manifest")
+      endif()
+      if(_written MATCHES "org.qtproject.example")
+        message(FATAL_ERROR "the generated manifest still carries the template package name")
       endif()
       message(STATUS "Android package source: ${_android_package_dir} (export service declared)")
       # Gradle compiles java from <package dir>/src and resources from <package dir>/res;

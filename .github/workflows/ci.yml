@@ -708,12 +708,20 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           script: |
             set +e
+            BT="$ANDROID_SDK_ROOT/build-tools/34.0.0"
             adb install -r ClipForge-x86_64-debug.apk
+            # Taken from the APK, not assumed: the package name and the launch activity
+            # are whatever the build actually wrote, and a wrong guess here would look
+            # like a crash.
+            badging=$("$BT/aapt2" dump badging ClipForge-x86_64-debug.apk)
+            pkg=$(printf '%s\n' "$badging" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -1)
+            act=$(printf '%s\n' "$badging" | sed -n "s/^launchable-activity: name='\([^']*\)'.*/\1/p" | head -1)
+            echo "package: $pkg"; echo "activity: $act"
             adb logcat -c
-            adb shell am start -n com.clipforge.studio/org.qtproject.qt.android.bindings.QtActivity
+            adb shell am start -n "$pkg/$act"
             sleep 25
             adb logcat -d > logcat.txt
-            adb shell pidof com.clipforge.studio > pid.txt
+            adb shell pidof "$pkg" > pid.txt
             echo "pid: $(cat pid.txt)"
             echo "--- what the app said ---"
             grep -E "clipforge|ClipForge|Qt|FATAL|AndroidRuntime|linker|libc  |DEBUG" logcat.txt | tail -150
