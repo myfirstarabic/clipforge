@@ -724,7 +724,14 @@ jobs:
           target: default
           arch: x86_64
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          emulator-boot-timeout: 900
+          # The first attempt died with 'could not connect to TCP port 5554', which is
+          # the emulator process giving up before it ever listened. These options are
+          # the ones that keep it alive on a runner with no display and no camera.
+          emulator-options: >-
+            -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics
+            -gpu swiftshader_indirect -camera-back none -camera-front none
+            -memory 3072
           script: |
             set +e
             BT="$ANDROID_SDK_ROOT/build-tools/34.0.0"
