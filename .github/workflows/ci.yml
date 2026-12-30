@@ -759,9 +759,15 @@ jobs:
           name: android-emulator-logcat
           path: |
             logcat.txt
+            logcat-after-tap.txt
             pid.txt
             screen.png
+            screen-after-tap.png
             windows.txt
+            windows-after-tap.txt
+            ui.xml
+            labels.txt
+            tap-target.txt
           if-no-files-found: warn
 
   # -------------------------------------------------------------------------
