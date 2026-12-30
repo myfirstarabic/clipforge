@@ -749,7 +749,14 @@ jobs:
             -memory 3072
           script: |
             set +e
-            BT="$ANDROID_SDK_ROOT/build-tools/34.0.0"
+            # This script does not inherit the job environment: ANDROID_SDK_ROOT was
+            # empty here, so BT became "/build-tools/34.0.0" and the step died with
+            # "/aapt2: not found" right after a successful install. Resolve it instead
+            # of assuming it, and take the newest build-tools that is actually there.
+            SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+            BT="$(ls -d "$SDK"/build-tools/* 2>/dev/null | sort -V | tail -1)"
+            echo "sdk: $SDK"
+            echo "build tools: $BT"
             adb install -r ClipForge-x86_64-debug.apk
             # Taken from the APK, not assumed: the package name and the launch activity
             # are whatever the build actually wrote, and a wrong guess here would look
@@ -764,6 +771,12 @@ jobs:
             adb logcat -d > logcat.txt
             adb shell pidof "$pkg" > pid.txt
             echo "pid: $(cat pid.txt)"
+            # What the screen actually shows, so "it started" is a picture and not a
+            # claim: the window that holds focus and the pixels inside it.
+            adb exec-out screencap -p > screen.png
+            adb shell dumpsys window > windows.txt
+            grep -E "mCurrentFocus|mFocusedApp" windows.txt | head -5
+            ls -l screen.png
             echo "--- what the app said ---"
             grep -E "clipforge|ClipForge|Qt|FATAL|AndroidRuntime|linker|libc  |DEBUG" logcat.txt | tail -150
             echo "--- crash check ---"
@@ -785,6 +798,8 @@ jobs:
           path: |
             logcat.txt
             pid.txt
+            screen.png
+            windows.txt
           if-no-files-found: warn
 
   # -------------------------------------------------------------------------
