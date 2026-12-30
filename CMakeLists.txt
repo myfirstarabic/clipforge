@@ -175,7 +175,9 @@ if(CLIPFORGE_BUILD_APP)
       # Renders the interface offscreen and writes PNGs, so the layout can be looked
       # at where there is no screen. Desktop only: it needs a Qt that can run.
       if(NOT ANDROID)
-        add_executable(ui_snapshot tools/ui_snapshot.cpp)
+        # controller.hpp is listed as a source so AUTOMOC runs on it: the class has
+        # Q_OBJECT, and a target that only includes the header gets no vtable.
+        add_executable(ui_snapshot tools/ui_snapshot.cpp src/ui/controller.hpp)
         target_include_directories(ui_snapshot PRIVATE src/ui)
         target_link_libraries(ui_snapshot PRIVATE
           Qt6::Quick Qt6::QuickControls2 Qt6::Multimedia clipforge_engine clipforge_media)
