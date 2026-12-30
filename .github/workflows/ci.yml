@@ -747,48 +747,10 @@ jobs:
             -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics
             -gpu swiftshader_indirect -camera-back none -camera-front none
             -memory 3072
-          script: |
-            set +e
-            # This script does not inherit the job environment: ANDROID_SDK_ROOT was
-            # empty here, so BT became "/build-tools/34.0.0" and the step died with
-            # "/aapt2: not found" right after a successful install. Resolve it instead
-            # of assuming it, and take the newest build-tools that is actually there.
-            SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
-            BT="$(ls -d "$SDK"/build-tools/* 2>/dev/null | sort -V | tail -1)"
-            echo "sdk: $SDK"
-            echo "build tools: $BT"
-            adb install -r ClipForge-x86_64-debug.apk
-            # Taken from the APK, not assumed: the package name and the launch activity
-            # are whatever the build actually wrote, and a wrong guess here would look
-            # like a crash.
-            badging=$("$BT/aapt2" dump badging ClipForge-x86_64-debug.apk)
-            pkg=$(printf '%s\n' "$badging" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -1)
-            act=$(printf '%s\n' "$badging" | sed -n "s/^launchable-activity: name='\([^']*\)'.*/\1/p" | head -1)
-            echo "package: $pkg"; echo "activity: $act"
-            adb logcat -c
-            adb shell am start -n "$pkg/$act"
-            sleep 25
-            adb logcat -d > logcat.txt
-            adb shell pidof "$pkg" > pid.txt
-            echo "pid: $(cat pid.txt)"
-            # What the screen actually shows, so "it started" is a picture and not a
-            # claim: the window that holds focus and the pixels inside it.
-            adb exec-out screencap -p > screen.png
-            adb shell dumpsys window > windows.txt
-            grep -E "mCurrentFocus|mFocusedApp" windows.txt | head -5
-            ls -l screen.png
-            echo "--- what the app said ---"
-            grep -E "clipforge|ClipForge|Qt|FATAL|AndroidRuntime|linker|libc  |DEBUG" logcat.txt | tail -150
-            echo "--- crash check ---"
-            if grep -q "FATAL EXCEPTION" logcat.txt; then
-              echo "::error::the application crashed; the stack trace is in the job log and the logcat artifact"
-              exit 1
-            fi
-            if [ ! -s pid.txt ]; then
-              echo "::error::the application is not running after 25 seconds"
-              exit 1
-            fi
-            echo "the application started and stayed up"
+          # The test lives in tools/android-device-test.sh: this action runs each line of
+          # an inline script in a separate shell, so anything set on one line is gone on
+          # the next. Two attempts died on exactly that, after a successful install.
+          script: bash tools/android-device-test.sh ClipForge-x86_64-debug.apk
 
       - name: Upload the log
         if: always()
