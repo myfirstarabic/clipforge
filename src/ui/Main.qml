@@ -256,8 +256,10 @@ ApplicationWindow {
             VideoOutput {
                 id: screen
                 Layout.fillWidth: true
-                Layout.fillHeight: win.wide
-                Layout.preferredHeight: win.wide ? 0 : Math.max(96, win.height * 0.17)
+                // A share of the height on both, rather than filling: filling pushed the
+                // slider and the strip to the bottom of the column on a wide window.
+                Layout.preferredHeight: win.wide ? win.height * 0.45
+                                                 : Math.max(96, win.height * 0.17)
                 Layout.minimumHeight: 110
                 Label {
                     anchors { bottom: parent.bottom; horizontalCenter: parent.horizontalCenter }
