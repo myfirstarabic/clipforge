@@ -14,10 +14,13 @@ on commit `984d9a6`, 2026-12-30. The engine, export, Windows, snapshots and APK 
 pass. The emulator job does not: it has never booted an emulator on the runner, and
 nothing here depends on it being green.
 
-That run produced the first universal APK: `ClipForge-984d9a6-universal-debug.apk`,
-211,740,200 bytes with 83 native libraries for each of arm64-v8a, armeabi-v7a and
-x86_64, next to the arm64 APK at 30,147,052 bytes. The phone gets the arm64 one: the
-crash that started this stage was a QML error and had nothing to do with the ABI.
+The universal APK is `ClipForge-5a94df0-universal-debug.apk`, 84,969,000 bytes with 83
+native libraries for each of arm64-v8a, armeabi-v7a and x86_64, next to the arm64 APK
+at 30,147,052 bytes. It was 211,740,200 bytes until the merge stopped storing the
+libraries uncompressed: with `extractNativeLibs="true"` declared in the manifest they
+are unpacked at install time, and the download is less than half the size. The phone
+gets the arm64 one anyway: the crash that started this stage was a QML error and had
+nothing to do with the ABI.
 
 | Job | Result | What it proves |
 | --- | --- | --- |
@@ -26,7 +29,7 @@ crash that started this stage was a QML error and had nothing to do with the ABI
 | `Windows - Qt application (MSVC 2022)` | **pass** | Qt 6.8.3 through `aqtinstall`, MSVC builds the app, the engine tests pass on a second compiler, `clipforge_export.exe` exports and verifies a real MP4, the same three-clip timeline test runs on MSVC, and a staged folder runs that export with nothing but Windows on `PATH` |
 | `Android - APK (arm64-v8a)` | **pass** | The media stack is cross-compiled for arm64, the APK is built, the media symbols and FFmpeg libraries are found inside it, its libavcodec is checked for the MediaCodec encoder, the packaged manifest is read out of the APK to prove the export's foreground service, its `dataSync` type, its permissions and `WRITE_EXTERNAL_STORAGE` are really there, that both java classes (`ExportService` and `MediaPublisher`) compiled into `classes.dex` with `publish`, `publishDocument` and `copyPickedFile` in it, and the APK is signed, verified and published as a release asset. The same job also builds armeabi-v7a and x86_64, merges the three into one universal APK, and checks every ABI is inside it with its libraries |
 | `Linux - interface snapshots (offscreen)` | **pass** | The application is built, `qmllint` runs over the QML, and the interface is loaded offscreen with a project in it and rendered at three sizes; the PNGs are checked for being real pictures and uploaded. This is the job that found the QML error that had kept the window from ever loading, and the shadowed property that kept the strip empty |
-| `Android - run the APK in an emulator (x86_64)` | **fail** | The x86_64 APK builds, signs and installs, but the emulator itself has never booted on the runner (`Timeout waiting for emulator to boot`, `could not connect to TCP port 5554`). Until it does, nothing in this repository is evidence that the application runs on Android |
+| `Android - run the APK in an emulator (x86_64)` | **manual** | Builds, signs and installs the x86_64 APK, but a hosted runner has no hardware acceleration: the emulator starts with `-accel off` ("You're running a Linux VM where hardware acceleration is not available"), never finishes booting, and the job dies with `Timeout waiting for emulator to boot` / `could not connect to TCP port 5554`. It runs only on `workflow_dispatch` now, so it is not a permanently red job that proves nothing. Until it boots somewhere with KVM, no Android binary from this repository has been executed |
 
 ### The proof lines
 

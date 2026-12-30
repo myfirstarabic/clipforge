@@ -631,6 +631,12 @@ jobs:
   # -------------------------------------------------------------------------
   android-emulator:
     name: Android - run the APK in an emulator (x86_64)
+    # Manual only. A hosted runner has no hardware acceleration, so the emulator starts
+    # with -accel off, never finishes booting inside any sane timeout, and the job ends
+    # with "could not connect to TCP port 5554" - a permanently red job that proves
+    # nothing is worse than one you ask for deliberately. Run it by hand on a machine
+    # with KVM; until it boots somewhere, no Android binary here has been executed.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     env:
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
