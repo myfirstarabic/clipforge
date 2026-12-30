@@ -451,10 +451,15 @@ jobs:
 
       - name: Prove the launcher icon is really in the APK
         run: |
+          set +e
           BT="$ANDROID_SDK_ROOT/build-tools/34.0.0"
           apk=$(find build-android -name '*.apk' | head -1)
           resources=$("$BT/aapt2" dump resources "$apk")
           tree=$("$BT/aapt2" dump xmltree --file AndroidManifest.xml "$apk")
+          echo "--- the icon lines from the resource table ---"
+          printf '%s\n' "$resources" | grep -i "ic_launcher" | head -30
+          echo "--- the icon attribute from the manifest ---"
+          printf '%s\n' "$tree" | grep -i "icon" | head -5
           if ! printf '%s' "$tree" | grep -q 'android:icon'; then
             echo "::error::the manifest does not name an icon: the phone would show a blank square"
             exit 1
@@ -470,10 +475,10 @@ jobs:
           done
           # One entry per density, or a phone at that density falls back and blurs.
           for density in mdpi hdpi xhdpi xxhdpi xxxhdpi ; do
-            count=$(printf '%s' "$resources" | grep 'ic_launcher' | grep -c "$density")
+            count=$(printf '%s' "$resources" | grep 'ic_launcher' | grep -c "$density" || true)
             echo "icon resources at $density: $count"
-            if [ "$count" -lt 2 ]; then
-              echo "::error::$density has only $count icon resources"
+            if [ "${count:-0}" -lt 2 ]; then
+              echo "::error::$density has only ${count:-0} icon resources"
               exit 1
             fi
           done
