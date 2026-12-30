@@ -285,10 +285,14 @@ ApplicationWindow {
             }
 
             // The strip: fixed share of the screen, full width, always visible.
+            // controller: app - the property is called controller inside the strip,
+            // because a property named app would shadow the application object and
+            // 'app: app' would assign the property to itself. That is exactly what
+            // happened: the strip had no model and drew nothing at all.
             TimelineView {
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.max(150, Math.min(280, win.height * 0.28))
-                app: app
+                controller: app
             }
 
             // Cut tools sit directly under the strip they act on: one row, scrolled

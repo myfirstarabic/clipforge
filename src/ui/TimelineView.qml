@@ -10,19 +10,19 @@ import QtQuick.Layouts
 Item {
     id: view
 
-    property var app
+    property var controller
     property real pxPerMs: 0.06
 
     readonly property int labelWidth: 78
     readonly property int rowHeight: 44
-    readonly property real contentWidth: Math.max(1, (app ? app.duration : 0) * pxPerMs)
-    readonly property real outMs: app && app.exportEndMs > 0 ? app.exportEndMs : (app ? app.duration : 0)
+    readonly property real contentWidth: Math.max(1, (controller ? controller.duration : 0) * pxPerMs)
+    readonly property real outMs: controller && controller.exportEndMs > 0 ? controller.exportEndMs : (controller ? controller.duration : 0)
 
     implicitHeight: 260
 
     function clipsOn(trackId) {
         var out = []
-        var all = app ? app.clips : []
+        var all = controller ? controller.clips : []
         for (var i = 0; i < all.length; ++i)
             if (all[i].track === trackId)
                 out.push(all[i])
@@ -39,7 +39,7 @@ Item {
 
     Label {
         anchors.centerIn: parent
-        visible: !app || !app.tracks || app.tracks.length === 0
+        visible: !controller || !controller.tracks || controller.tracks.length === 0
         text: "لا مسارات بعد"
         opacity: 0.5
     }
@@ -88,15 +88,15 @@ Item {
                     anchors.fill: parent
                     onClicked: function (mouse) {
                         var t = mouse.x - view.labelWidth
-                        if (t >= 0) app.setPlayhead(app.snapTime(Math.round(t / view.pxPerMs)))
+                        if (t >= 0) controller.setPlayhead(controller.snapTime(Math.round(t / view.pxPerMs)))
                     }
                 }
 
                 // The shaded export range, under the clips.
                 Rectangle {
-                    visible: app && !app.exportWholeTimeline
-                    x: view.labelWidth + (app ? app.exportStartMs : 0) * view.pxPerMs
-                    width: Math.max(0, (view.outMs - (app ? app.exportStartMs : 0)) * view.pxPerMs)
+                    visible: controller && !controller.exportWholeTimeline
+                    x: view.labelWidth + (controller ? controller.exportStartMs : 0) * view.pxPerMs
+                    width: Math.max(0, (view.outMs - (controller ? controller.exportStartMs : 0)) * view.pxPerMs)
                     height: canvas.height
                     color: "#26ffcc66"
                 }
@@ -104,9 +104,9 @@ Item {
                 Column {
                     id: labels
                     width: view.labelWidth
-                    height: (app ? app.tracks.length : 0) * view.rowHeight
+                    height: (controller ? controller.tracks.length : 0) * view.rowHeight
                     Repeater {
-                        model: app ? app.tracks : []
+                        model: controller ? controller.tracks : []
                         delegate: Item {
                             width: view.labelWidth
                             height: view.rowHeight
@@ -127,9 +127,9 @@ Item {
                     id: rows
                     x: view.labelWidth
                     width: view.contentWidth
-                    height: (app ? app.tracks.length : 0) * view.rowHeight
+                    height: (controller ? controller.tracks.length : 0) * view.rowHeight
                     Repeater {
-                        model: app ? app.tracks : []
+                        model: controller ? controller.tracks : []
                         delegate: Item {
                             id: rowItem
                             width: rows.width
@@ -174,7 +174,7 @@ Item {
                                         onReleased: {
                                             var wanted = Math.round(block.x / view.pxPerMs)
                                             block.x = clipData.start * view.pxPerMs
-                                            app.moveClip(clipData.id, app.snapTime(wanted))
+                                            controller.moveClip(clipData.id, controller.snapTime(wanted))
                                         }
                                     }
 
@@ -203,7 +203,7 @@ Item {
                                                 var newStart = Math.round(block.x / view.pxPerMs)
                                                 block.x = clipData.start * view.pxPerMs
                                                 block.width = Math.max(14, clipData.dur * view.pxPerMs)
-                                                app.trimStart(clipData.id, app.snapTime(newStart))
+                                                controller.trimStart(clipData.id, controller.snapTime(newStart))
                                             }
                                         }
                                     }
@@ -226,7 +226,7 @@ Item {
                                             onReleased: {
                                                 var newEnd = Math.round((block.x + block.width) / view.pxPerMs)
                                                 block.width = Math.max(14, clipData.dur * view.pxPerMs)
-                                                app.trimEnd(clipData.id, app.snapTime(newEnd))
+                                                controller.trimEnd(clipData.id, controller.snapTime(newEnd))
                                             }
                                         }
                                     }
@@ -238,27 +238,27 @@ Item {
 
                 // Marks and the playhead, on top so they stay visible over clips.
                 Rectangle {
-                    visible: app && !app.exportWholeTimeline
-                    x: view.labelWidth + (app ? app.exportStartMs : 0) * view.pxPerMs - 1
+                    visible: controller && !controller.exportWholeTimeline
+                    x: view.labelWidth + (controller ? controller.exportStartMs : 0) * view.pxPerMs - 1
                     width: 2
                     height: canvas.height
                     color: "#ffcc66"
                 }
                 Rectangle {
-                    visible: app && !app.exportWholeTimeline
+                    visible: controller && !controller.exportWholeTimeline
                     x: view.labelWidth + view.outMs * view.pxPerMs - 1
                     width: 2
                     height: canvas.height
                     color: "#ffcc66"
                 }
                 Rectangle {
-                    x: view.labelWidth + (app ? app.playhead : 0) * view.pxPerMs - 1
+                    x: view.labelWidth + (controller ? controller.playhead : 0) * view.pxPerMs - 1
                     width: 2
                     height: canvas.height
                     color: "#ff5555"
                 }
                 Rectangle {
-                    x: view.labelWidth + (app ? app.playhead : 0) * view.pxPerMs - 6
+                    x: view.labelWidth + (controller ? controller.playhead : 0) * view.pxPerMs - 6
                     width: 12
                     height: 8
                     color: "#ff5555"
@@ -269,8 +269,8 @@ Item {
                         drag.minimumX: view.labelWidth - 6
                         onReleased: {
                             var t = (parent.x + 6 - view.labelWidth) / view.pxPerMs
-                            parent.x = view.labelWidth + app.playhead * view.pxPerMs - 6
-                            app.setPlayhead(app.snapTime(Math.round(t)))
+                            parent.x = view.labelWidth + controller.playhead * view.pxPerMs - 6
+                            controller.setPlayhead(controller.snapTime(Math.round(t)))
                         }
                     }
                 }
