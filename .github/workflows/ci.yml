@@ -493,6 +493,13 @@ jobs:
       # three. An arm64-only APK cannot be installed on a 32-bit phone or an
       # x86_64 emulator, and there was no way to tell which one Mahmoud has.
       # ---------------------------------------------------------------------
+      - name: Qt for armeabi-v7a and x86_64
+        run: |
+          python -m aqt install-qt linux android $QT_ANDROID_VERSION android_armv7 \
+            -m qtmultimedia --outputdir "$HOME/Qt"
+          python -m aqt install-qt linux android $QT_ANDROID_VERSION android_x86_64 \
+            -m qtmultimedia --outputdir "$HOME/Qt"
+
       - name: Cache the armeabi-v7a media dependencies
         id: v7a-deps-cache
         uses: actions/cache@v4
@@ -510,7 +517,7 @@ jobs:
         run: |
           cmake -S . -B build-v7a -G Ninja \
             -DCLIPFORGE_ANDROID_DEPS="$GITHUB_WORKSPACE/android-deps-v7a" \
-            -DCMAKE_TOOLCHAIN_FILE="$HOME/Qt/$QT_ANDROID_VERSION/$QT_ANDROID_ARCH/lib/cmake/Qt6/qt.toolchain.cmake" \
+            -DCMAKE_TOOLCHAIN_FILE="$HOME/Qt/$QT_ANDROID_VERSION/android_armv7/lib/cmake/Qt6/qt.toolchain.cmake" \
             -DQT_HOST_PATH="$HOME/Qt/$QT_ANDROID_VERSION/gcc_64" \
             -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
             -DANDROID_PLATFORM=android-34 \
@@ -538,7 +545,7 @@ jobs:
         run: |
           cmake -S . -B build-x86-apk -G Ninja \
             -DCLIPFORGE_ANDROID_DEPS="$GITHUB_WORKSPACE/android-deps-x86_64" \
-            -DCMAKE_TOOLCHAIN_FILE="$HOME/Qt/$QT_ANDROID_VERSION/$QT_ANDROID_ARCH/lib/cmake/Qt6/qt.toolchain.cmake" \
+            -DCMAKE_TOOLCHAIN_FILE="$HOME/Qt/$QT_ANDROID_VERSION/android_x86_64/lib/cmake/Qt6/qt.toolchain.cmake" \
             -DQT_HOST_PATH="$HOME/Qt/$QT_ANDROID_VERSION/gcc_64" \
             -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
             -DANDROID_PLATFORM=android-34 \
@@ -630,12 +637,15 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Install host Qt and Android Qt with aqtinstall
+      # Qt for Android is installed per ABI: the arm64 package carries only arm64
+      # plugins, and asking it for x86_64 fails at configure time with "does not
+      # contain qtforandroid_x86_64.so".
+      - name: Install host Qt and Qt for Android x86_64
         run: |
           python -m pip install --upgrade pip aqtinstall
           python -m aqt install-qt linux desktop $QT_ANDROID_VERSION linux_gcc_64 \
             --outputdir "$HOME/Qt"
-          python -m aqt install-qt linux android $QT_ANDROID_VERSION $QT_ANDROID_ARCH \
+          python -m aqt install-qt linux android $QT_ANDROID_VERSION android_x86_64 \
             -m qtmultimedia --outputdir "$HOME/Qt"
 
       - name: Install Android SDK platform, build tools and NDK
@@ -672,7 +682,7 @@ jobs:
         run: |
           cmake -S . -B build-x86 -G Ninja \
             -DCLIPFORGE_ANDROID_DEPS="$GITHUB_WORKSPACE/android-deps-x86_64" \
-            -DCMAKE_TOOLCHAIN_FILE="$HOME/Qt/$QT_ANDROID_VERSION/$QT_ANDROID_ARCH/lib/cmake/Qt6/qt.toolchain.cmake" \
+            -DCMAKE_TOOLCHAIN_FILE="$HOME/Qt/$QT_ANDROID_VERSION/android_x86_64/lib/cmake/Qt6/qt.toolchain.cmake" \
             -DQT_HOST_PATH="$HOME/Qt/$QT_ANDROID_VERSION/gcc_64" \
             -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
             -DANDROID_PLATFORM=android-34 \
