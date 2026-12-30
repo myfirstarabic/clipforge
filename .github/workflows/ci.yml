@@ -449,6 +449,36 @@ jobs:
           "$BT/apksigner" verify --print-certs "ClipForge-${GITHUB_SHA:0:7}-arm64-debug.apk"
           ls -l "ClipForge-${GITHUB_SHA:0:7}-arm64-debug.apk"
 
+      - name: Prove the launcher icon is really in the APK
+        run: |
+          BT="$ANDROID_SDK_ROOT/build-tools/34.0.0"
+          apk=$(find build-android -name '*.apk' | head -1)
+          resources=$("$BT/aapt2" dump resources "$apk")
+          tree=$("$BT/aapt2" dump xmltree --file AndroidManifest.xml "$apk")
+          if ! printf '%s' "$tree" | grep -q 'android:icon'; then
+            echo "::error::the manifest does not name an icon: the phone would show a blank square"
+            exit 1
+          fi
+          for want in mipmap/ic_launcher mipmap/ic_launcher_round \
+                      mipmap/ic_launcher_foreground mipmap/ic_launcher_monochrome \
+                      drawable/ic_launcher_background ; do
+            if ! printf '%s' "$resources" | grep -q "$want"; then
+              echo "::error::$want is not in the APK"
+              exit 1
+            fi
+            echo "packaged: $want"
+          done
+          # One entry per density, or a phone at that density falls back and blurs.
+          for density in mdpi hdpi xhdpi xxhdpi xxxhdpi ; do
+            count=$(printf '%s' "$resources" | grep 'ic_launcher' | grep -c "$density")
+            echo "icon resources at $density: $count"
+            if [ "$count" -lt 2 ]; then
+              echo "::error::$density has only $count icon resources"
+              exit 1
+            fi
+          done
+          echo "the icon is declared, adaptive, monochrome, and present at every density"
+
       - name: Upload the signed APK
         uses: actions/upload-artifact@v4
         with:

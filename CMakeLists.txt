@@ -216,6 +216,7 @@ if(CLIPFORGE_BUILD_APP)
       endif()
       file(READ "${_qt_template}" _manifest)
       file(READ "${CMAKE_CURRENT_SOURCE_DIR}/android/foreground-permissions.xml" _perms)
+      file(READ "${CMAKE_CURRENT_SOURCE_DIR}/android/application-attributes.xml" _attrs)
       file(READ "${CMAKE_CURRENT_SOURCE_DIR}/android/foreground-service.xml" _service)
       string(FIND "${_manifest}" "<application" _has_app)
       string(FIND "${_manifest}" "</application>" _has_app_end)
@@ -224,6 +225,7 @@ if(CLIPFORGE_BUILD_APP)
           "Qt's Android manifest template at ${_qt_template} has no <application> "
           "element, so the export service cannot be declared in it.")
       endif()
+      string(REPLACE "<application" "<application${_attrs}" _manifest "${_manifest}")
       string(REPLACE "<application" "${_perms}\n    <application" _manifest "${_manifest}")
       string(REPLACE "</application>" "${_service}\n    </application>" _manifest "${_manifest}")
       set(_android_package_dir "${CMAKE_CURRENT_BINARY_DIR}/android-package")
@@ -233,9 +235,14 @@ if(CLIPFORGE_BUILD_APP)
       if(NOT _written MATCHES "com.clipforge.studio.ExportService")
         message(FATAL_ERROR "the export service did not make it into the generated manifest")
       endif()
+      if(NOT _written MATCHES "@mipmap/ic_launcher")
+        message(FATAL_ERROR "the launcher icon is not referenced by the generated manifest")
+      endif()
       message(STATUS "Android package source: ${_android_package_dir} (export service declared)")
-      # Gradle compiles java from <package dir>/src; the service class lives there.
+      # Gradle compiles java from <package dir>/src and resources from <package dir>/res;
+      # the service class and the launcher icon live there.
       file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/android/src" DESTINATION "${_android_package_dir}")
+      file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/android/res" DESTINATION "${_android_package_dir}")
     endif()
 
     set_target_properties(ClipForge PROPERTIES
