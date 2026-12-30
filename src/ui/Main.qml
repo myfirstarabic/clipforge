@@ -258,9 +258,11 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 // A share of the height on both, rather than filling: filling pushed the
                 // slider and the strip to the bottom of the column on a wide window.
-                Layout.preferredHeight: win.wide ? win.height * 0.45
+                Layout.preferredHeight: win.wide ? win.height * 0.42
                                                  : Math.max(96, win.height * 0.17)
                 Layout.minimumHeight: 110
+                Layout.maximumHeight: win.wide ? win.height * 0.42
+                                                   : Math.max(96, win.height * 0.17)
                 Label {
                     anchors { bottom: parent.bottom; horizontalCenter: parent.horizontalCenter }
                     width: parent.width
