@@ -285,8 +285,10 @@ jobs:
       - name: Install host tools for the dependency build
         run: |
           sudo apt-get update
+          # nasm is for the x86_64 ABI below: openh264's meson setup and FFmpeg's x86
+          # assembly both refuse to configure without it.
           sudo apt-get install -y --no-install-recommends \
-            build-essential cmake ninja-build pkg-config curl xz-utils
+            build-essential cmake ninja-build pkg-config curl xz-utils nasm
 
       - name: Cache the Android media dependencies
         id: android-deps-cache
