@@ -9,15 +9,24 @@ Workflow: `.github/workflows/ci.yml`
 
 ## Current state
 
-Last recorded run: [run 52635902499](https://github.com/myfirstarabic/clipforge/actions/runs/52635902499)
-on commit `cfbd44f`, 2026-12-30. All four jobs pass.
+Last recorded run: [run 52688071876](https://github.com/myfirstarabic/clipforge/actions/runs/52688071876)
+on commit `984d9a6`, 2026-12-30. The engine, export, Windows, snapshots and APK jobs
+pass. The emulator job does not: it has never booted an emulator on the runner, and
+nothing here depends on it being green.
+
+That run produced the first universal APK: `ClipForge-984d9a6-universal-debug.apk`,
+211,740,200 bytes with 83 native libraries for each of arm64-v8a, armeabi-v7a and
+x86_64, next to the arm64 APK at 30,147,052 bytes. The phone gets the arm64 one: the
+crash that started this stage was a QML error and had nothing to do with the ABI.
 
 | Job | Result | What it proves |
 | --- | --- | --- |
 | `Linux - engine build and tests (no Qt)` | **pass** | g++ and CMake build the engine and all five test programs pass (`ctest` 5/5), and a grep fails the job if an engine source includes a Qt or FFmpeg header |
 | `Linux - headless export (FFmpeg + libass)` | **pass** | An LGPL FFmpeg is built from source, a test clip is probed and exported with a burned subtitle, the MP4 is checked with ffprobe and against a reference burn, a three-clip project with two gaps is exported and every cut is checked one frame either side, and a cancelled export exits 2 and leaves no file. Each export also prints how long it took, so speed is a number and not a claim: on the runner, 6.40 s of video exported in 0.48 s (13.4x realtime) and a 720p/30 export took 1.80 s (3.56x realtime) |
 | `Windows - Qt application (MSVC 2022)` | **pass** | Qt 6.8.3 through `aqtinstall`, MSVC builds the app, the engine tests pass on a second compiler, `clipforge_export.exe` exports and verifies a real MP4, the same three-clip timeline test runs on MSVC, and a staged folder runs that export with nothing but Windows on `PATH` |
-| `Android - APK (arm64-v8a)` | **pass** | The media stack is cross-compiled for arm64, the APK is built, the media symbols and FFmpeg libraries are found inside it, its libavcodec is checked for the MediaCodec encoder, the packaged manifest is read out of the APK to prove the export's foreground service, its `dataSync` type, its permissions and `WRITE_EXTERNAL_STORAGE` are really there, that both java classes (`ExportService` and `MediaPublisher`) compiled into `classes.dex` with `publish`, `publishDocument` and `copyPickedFile` in it, and the APK is signed, verified and published as a release asset |
+| `Android - APK (arm64-v8a)` | **pass** | The media stack is cross-compiled for arm64, the APK is built, the media symbols and FFmpeg libraries are found inside it, its libavcodec is checked for the MediaCodec encoder, the packaged manifest is read out of the APK to prove the export's foreground service, its `dataSync` type, its permissions and `WRITE_EXTERNAL_STORAGE` are really there, that both java classes (`ExportService` and `MediaPublisher`) compiled into `classes.dex` with `publish`, `publishDocument` and `copyPickedFile` in it, and the APK is signed, verified and published as a release asset. The same job also builds armeabi-v7a and x86_64, merges the three into one universal APK, and checks every ABI is inside it with its libraries |
+| `Linux - interface snapshots (offscreen)` | **pass** | The application is built, `qmllint` runs over the QML, and the interface is loaded offscreen with a project in it and rendered at three sizes; the PNGs are checked for being real pictures and uploaded. This is the job that found the QML error that had kept the window from ever loading, and the shadowed property that kept the strip empty |
+| `Android - run the APK in an emulator (x86_64)` | **fail** | The x86_64 APK builds, signs and installs, but the emulator itself has never booted on the runner (`Timeout waiting for emulator to boot`, `could not connect to TCP port 5554`). Until it does, nothing in this repository is evidence that the application runs on Android |
 
 ### The proof lines
 
