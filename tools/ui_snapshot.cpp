@@ -112,16 +112,12 @@ int main(int argc, char** argv) {
         }
     }
     controller.addTrack("audio");
-    // Leave the first video track selected, so the strip the image shows is the one
-    // with clips on it rather than the empty audio track added last.
-    const QVariantList tracks = controller.tracks();
-    for (const QVariant& track : tracks) {
-        const QVariantMap map = track.toMap();
-        if (map.value("kind").toString() == "video") {
-            controller.setCurrentTrack(map.value("id").toInt());
-            break;
-        }
-    }
+    // Select a track that actually has a clip: a fresh project already has an empty V1,
+    // and picking "the first video track" showed that one, so the strip looked empty
+    // while three clips sat on the tracks below it.
+    const QVariantList builtClips = controller.clips();
+    if (!builtClips.isEmpty())
+        controller.setCurrentTrack(builtClips.first().toMap().value("track").toInt());
     const QString srt = writeSubtitles(outDir);
     if (!srt.isEmpty()) controller.importSubtitles(QUrl::fromLocalFile(srt));
 

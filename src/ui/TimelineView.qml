@@ -29,8 +29,17 @@ Item {
         return out
     }
 
+    Rectangle {
+        anchors.fill: parent
+        color: "#171717"
+        border.color: "#2e2e2e"
+        border.width: 1
+        radius: 4
+    }
+
     ColumnLayout {
         anchors.fill: parent
+        anchors.margins: 4
         spacing: 2
 
         RowLayout {

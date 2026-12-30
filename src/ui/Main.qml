@@ -250,7 +250,7 @@ ApplicationWindow {
         ColumnLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.preferredHeight: win.wide ? win.height : win.height * 0.52
+            Layout.preferredHeight: win.wide ? win.height : win.height * 0.57
             spacing: 6
 
             VideoOutput {
@@ -287,7 +287,7 @@ ApplicationWindow {
             // The strip: fixed share of the screen, full width, always visible.
             TimelineView {
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.max(170, Math.min(300, win.height * 0.33))
+                Layout.preferredHeight: Math.max(150, Math.min(280, win.height * 0.28))
                 app: app
             }
 
@@ -346,7 +346,7 @@ ApplicationWindow {
         ColumnLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.preferredHeight: win.wide ? win.height : win.height * 0.48
+            Layout.preferredHeight: win.wide ? win.height : win.height * 0.43
             spacing: 6
 
             RowLayout {
