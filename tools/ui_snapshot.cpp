@@ -96,7 +96,10 @@ int main(int argc, char** argv) {
 
     // A project with something in it: two clips on the first video track, one on a
     // second track so layering is visible, an empty audio track, and subtitles.
+    // The track has to exist before a clip: appendClip on a project with no tracks
+    // has nowhere to put it, which is why the first attempt rendered an empty strip.
     Controller controller;
+    controller.addTrack("video");
     controller.addVideo(QUrl::fromLocalFile(args.at(2)), 3000);
     if (args.size() > 3) controller.addVideo(QUrl::fromLocalFile(args.at(3)), 3000);
     controller.addTrack("video");
@@ -109,6 +112,16 @@ int main(int argc, char** argv) {
         }
     }
     controller.addTrack("audio");
+    // Leave the first video track selected, so the strip the image shows is the one
+    // with clips on it rather than the empty audio track added last.
+    const QVariantList tracks = controller.tracks();
+    for (const QVariant& track : tracks) {
+        const QVariantMap map = track.toMap();
+        if (map.value("kind").toString() == "video") {
+            controller.setCurrentTrack(map.value("id").toInt());
+            break;
+        }
+    }
     const QString srt = writeSubtitles(outDir);
     if (!srt.isEmpty()) controller.importSubtitles(QUrl::fromLocalFile(srt));
 

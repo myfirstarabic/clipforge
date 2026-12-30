@@ -473,12 +473,14 @@ jobs:
             fi
             echo "packaged: $want"
           done
-          # One entry per density, or a phone at that density falls back and blurs.
+          # Every density has to be in the table, or a phone at that density falls back
+          # to another one and the icon blurs. The density is printed on the config
+          # line, not on the resource line, so it is counted there.
+          densities=$(printf '%s' "$resources" | grep -oE '\((mdpi|hdpi|xhdpi|xxhdpi|xxxhdpi)[^)]*\)' | sort -u)
+          printf '%s\n' "$densities"
           for density in mdpi hdpi xhdpi xxhdpi xxxhdpi ; do
-            count=$(printf '%s' "$resources" | grep 'ic_launcher' | grep -c "$density" || true)
-            echo "icon resources at $density: $count"
-            if [ "${count:-0}" -lt 2 ]; then
-              echo "::error::$density has only ${count:-0} icon resources"
+            if ! printf '%s' "$densities" | grep -q "$density"; then
+              echo "::error::no resources at $density in the APK"
               exit 1
             fi
           done
