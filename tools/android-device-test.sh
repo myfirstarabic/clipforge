@@ -20,6 +20,12 @@ echo "build tools: ${BT:-<none>}"
 adb shell wm size 430x880
 adb shell wm density 420
 
+# The emulator's own System UI times out under software emulation and puts an "isn't
+# responding" dialog in front of the application, which then hides the interface from
+# the screenshot and from the accessibility tree. That dialog belongs to the emulator,
+# not to this application, so it is turned off rather than clicked through.
+adb shell settings put global hide_error_dialogs 1
+
 adb install -r "$apk"
 
 # The package name comes from the APK when aapt2 can be found, and from the device
@@ -43,7 +49,9 @@ adb logcat -c
 # monkey with the launcher category starts the app's own launcher activity, so the
 # activity name does not have to be parsed out of the manifest.
 adb shell monkey -p "$pkg" -c android.intent.category.LAUNCHER 1
-sleep 30
+# Software emulation needs the time: the first run showed "Displayed ... +12s83ms" and
+# the interface was still settling after that.
+sleep 45
 
 adb logcat -d > logcat.txt
 adb shell pidof "$pkg" > pid.txt
@@ -92,10 +100,24 @@ else
         read -r tapx tapy taplabel < tap-target.txt
         adb shell input tap "$tapx" "$tapy"
         echo "tapped '${taplabel}' at ${tapx},${tapy}"
-        sleep 8
+        sleep 10
         adb exec-out screencap -p > screen-after-tap.png
         adb shell dumpsys window > windows-after-tap.txt
         adb logcat -d > logcat-after-tap.txt
+        # A tap that changed nothing is not a working interface. The المشروع tab puts
+        # "فتح مشروع" and the project counts on screen, so the tree is read again and
+        # the two dumps are compared: if the panel did not switch, this says so instead
+        # of reporting that a tap happened.
+        adb shell uiautomator dump /sdcard/ui-after-tap.xml >/dev/null 2>&1
+        adb pull /sdcard/ui-after-tap.xml ui-after-tap.xml >/dev/null 2>&1
+        grep -o 'text="[^"]*"' ui-after-tap.xml 2>/dev/null | head -40 > labels-after-tap.txt
+        echo "--- controls after the tap ---"
+        cat labels-after-tap.txt 2>/dev/null
+        if grep -q "فتح مشروع" labels-after-tap.txt 2>/dev/null; then
+            echo "the tap changed the panel: the project tab is showing"
+        else
+            echo "the accessibility tree does not show the project panel after the tap; the tap may have changed nothing"
+        fi
     fi
 fi
 

@@ -767,6 +767,8 @@ jobs:
             windows-after-tap.txt
             ui.xml
             labels.txt
+            labels-after-tap.txt
+            ui-after-tap.xml
             tap-target.txt
           if-no-files-found: warn
 
