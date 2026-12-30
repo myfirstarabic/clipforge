@@ -726,15 +726,23 @@ jobs:
 
       - name: Start it in an emulator and keep the log
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 30
           target: default
           arch: x86_64
           disable-animations: true
-          emulator-boot-timeout: 900
-          # The first attempt died with 'could not connect to TCP port 5554', which is
-          # the emulator process giving up before it ever listened. These options are
-          # the ones that keep it alive on a runner with no display and no camera.
+          # Software emulation boots in tens of minutes when it boots at all.
+          emulator-boot-timeout: 2400
+          # What actually failed: the runner has no hardware accelerator, the action
+          # therefore passes -accel off, and the emulator refuses that outright -
+          # "Software CPU emulation (-accel off) is not supported. A hardware CPU
+          # accelerator is required (or set ANDROID_I_WANT_MY_TCG=yes to force TCG
+          # software emulation)." It exits before it ever listens, the wait then times
+          # out against a port nothing opened, and the job spends fifteen minutes
+          # reporting a refusal it could have reported in a second. This variable is
+          # the documented way to force TCG; without it the job cannot work here.
           emulator-options: >-
             -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics
             -gpu swiftshader_indirect -camera-back none -camera-front none
